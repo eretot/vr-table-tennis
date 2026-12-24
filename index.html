@@ -250,7 +250,7 @@ const ballMesh=add(new THREE.SphereGeometry(R,24,16),mat('#fff',{map:ballTex,emi
 const TR=12, trail=[...Array(TR)].map((_,i)=>{ const m=add(new THREE.SphereGeometry(R*(1-i/TR)*.8,8,6),new THREE.MeshBasicMaterial({color:'#fff',transparent:true,opacity:.3*(1-i/TR),depthWrite:false})); m.visible=false; return m });
 
 // rackets: blade in local xy, face normal z, handle along −y, origin at blade centre
-const RX=.076, RY=.08, RT=.0075;
+const RX=.088, RY=.093, RT=.0075, EDGE=.012;   // a large blade; EDGE is how far past the rim a hit still counts
 function racket(){
   const g=new THREE.Group(), disc=(r,t)=>new THREE.CylinderGeometry(r,r,t,40).rotateX(Math.PI/2);
   const a=add(disc(1,.006),mat('#c99a62'),0,0,0,g,true); a.scale.set(RX,RY,1);
@@ -342,7 +342,7 @@ function event(e){
   lastEv=T; pock({[TABLE]:'table',[NETHIT]:'net',[FLOOR]:'floor',[SIDE]:'table'}[e],hitV,b);
   if(S.st==='toss'){ if(e!==NETHIT){ S.st='ready'; S.wait=.6; S.mode==='match'&&S.server===0&&say('Missed the toss. Try again') } return }
   if(S.st!=='rally') return; const l=S.last, o=1-l;
-  if(e===NETHIT){ S.net=true; const a=ai[o]; if(isAI(o)){a.plan=null;a.thinkAt=T+lvl().react*.6} mousePlan=null; return }
+  if(e===NETHIT){ S.net=true; const a=ai[o]; if(isAI(o)){a.plan=null;a.thinkAt=T+lvl().react*.6} mousePlan=null; mouseThink=T+.02; return }
   if(e===TABLE){ const side=b.z>0?0:1;
     if(S.serve&&!S.own){ side===l?S.own=true:point(o,'Serve must bounce on your own side first'); return }
     if(side===l) return point(o,S.net?'Into the net':S.serve?'Serve fault':'Bounced on own side');
@@ -429,7 +429,7 @@ function vrContact(f){                                     // f = fraction of th
   const s=relP.z>=0?1:-1; let hit=false, face=false;
   if(relP.z*s>=GAP-1e-6&&rel.z*s<GAP){                     // crossed the face plane: where exactly?
     const u=(relP.z*s-GAP)/((relP.z-rel.z)*s), x=relP.x+(rel.x-relP.x)*u, y=relP.y+(rel.y-relP.y)*u;
-    if((x/RX)**2+(y/RY)**2<=1){ hit=face=true; rel.set(x,y,s*GAP); ln.set(0,0,s); cp.set(x,y,s*RT) }
+    if((x/(RX+EDGE))**2+(y/(RY+EDGE))**2<=1){ hit=face=true; rel.set(x,y,s*GAP); ln.set(0,0,s); cp.set(x,y,s*RT) }
   }
   if(!hit){ const k=Math.max(1,Math.ceil(va.copy(rel).sub(relP).length()/.003)); vb.copy(rel);
     for(let i=1;i<=k&&!hit;i++){ rel.lerpVectors(relP,vb,i/k); if(blade(rel,s)){ hit=true; ln.normalize(); if(Math.abs(ln.z)>.999) face=true; rel.copy(cp).addScaledVector(ln,R) } }
@@ -442,7 +442,28 @@ function vrContact(f){                                     // f = fraction of th
     if(opt.help&&S.st==='rally'&&b.vz<-1.5) help(); onBat(0); tell() }
 }
 function help(){ const w=V(b.wx,b.wy,b.wz), o=trial(b,V(b.vx,b.vy,b.vz),w,1), g=aim(b,w,clamp(o.x,-.6,.6),clamp(o.z,-1.2,-.5),-b.vz); b.vx+=(g.x-b.vx)*.6; b.vy+=(g.y-b.vy)*.6; b.vz+=(g.z-b.vz)*.6 }
+/* Hit effects. Every hit gives a small ring; a fast or heavily spun one gets sparks, a wide ring, a word, a glowing trail and a jolt. */
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches, fx={bits:[],rings:[],glow:0,shake:0,color:new THREE.Color('#ffe14d')};
+const bitGeo=new THREE.TetrahedronGeometry(.013), ringGeo=new THREE.RingGeometry(.86,1,48);
+for(let i=0;i<44;i++){ const m=add(bitGeo,new THREE.MeshBasicMaterial({color:'#fff',transparent:true,depthWrite:false})); m.visible=false; fx.bits.push({m,v:V(),t:0,life:1}) }
+for(let i=0;i<4;i++){ const m=add(ringGeo,new THREE.MeshBasicMaterial({color:'#fff',transparent:true,side:THREE.DoubleSide,depthWrite:false})); m.visible=false; fx.rings.push({m,t:0,life:1,size:.3}) }
+const word=new THREE.Sprite(new THREE.SpriteMaterial({transparent:true,depthTest:false})); word.visible=false; scene.add(word); const words={};
+function say3d(text,color){ words[text]??=tex(512,160,(g,w,h)=>{ g.font='600 92px Unbounded,system-ui,sans-serif'; g.textAlign='center'; g.textBaseline='middle'; g.lineWidth=16; g.lineJoin='round'; g.strokeStyle='#0d2c38'; g.strokeText(text,w/2,h/2,w-30); g.fillStyle=color; g.fillText(text,w/2,h/2,w-30) }); word.material.map=words[text]; word.material.needsUpdate=true; word.position.set(b.x,b.y+.28,b.z-.1); word.visible=true; fx.word=.9 }
+function ringFx(size,life,color,big){ const q=fx.rings.reduce((a,c)=>c.t<a.t?c:a); q.t=q.life=life; q.size=size; q.m.position.set(b.x,b.y,b.z); q.m.material.color.set(color); q.m.lookAt(b.x+b.vx,b.y+b.vy,b.z+b.vz); q.m.visible=true }
+function hitFx(){
+  const v=Math.hypot(b.vx,b.vy,b.vz), w=Math.hypot(b.wx,b.wy,b.wz), smash=v>7.2, spun=w>170; ringFx(.13,.22,'#ffffff'); if(!smash&&!spun) return;
+  const c=smash?'#ffe14d':b.wx<0?'#ff9a4d':'#8fd4ff', n=calm?10:smash?44:28; fx.color.set(c); fx.glow=1.1; fx.shake=smash&&!calm?.022:.008; ringFx(smash?.55:.36,.4,c); say3d(smash?'Smash!':b.wx<0?'Topspin!':'Backspin!',c);
+  for(let i=0;i<n;i++){ const q=fx.bits[i]; q.t=q.life=rnd(.3,.65); q.m.visible=true; q.m.position.set(b.x,b.y,b.z); q.m.material.color.set(i%3?c:'#ffffff'); q.v.set(gauss(),gauss()+.4,gauss()).multiplyScalar(smash?1.5:1).add(va.set(b.vx,b.vy,b.vz).multiplyScalar(.16)) }
+  pock('bat',9,b); if(xr()) buzz(9);
+}
+function runFx(dt){
+  for(const q of fx.bits) if(q.t>0){ q.t-=dt; q.v.y-=4*dt; q.m.position.addScaledVector(q.v,dt); q.m.rotation.x+=dt*14; q.m.rotation.y+=dt*11; q.m.material.opacity=clamp(q.t/q.life*1.6,0,1); if(q.t<=0) q.m.visible=false }
+  for(const q of fx.rings) if(q.t>0){ q.t-=dt; const k=1-q.t/q.life; q.m.scale.setScalar(.03+q.size*(1-(1-k)**3)); q.m.material.opacity=.9*(1-k); if(q.t<=0) q.m.visible=false }
+  if(fx.word>0){ fx.word-=dt; const k=.9-fx.word, z=.62*Math.min(1,k*9)*(1+.25*Math.max(0,.18-k)); word.scale.set(z,z*.3125,1); word.position.y+=dt*.22; word.material.opacity=clamp(fx.word*3,0,1); if(fx.word<=0) word.visible=false }
+  fx.glow=Math.max(0,fx.glow-dt); fx.shake*=Math.exp(-dt*9);
+}
 function tell(){
+  hitFx();
   const w=Math.hypot(b.wx,b.wy,b.wz), k=Math.abs(b.wy)>.7*w?'sidespin':b.wx<0?'topspin':'backspin';
   shot=`${Math.round(Math.hypot(b.vx,b.vy,b.vz)*3.6)} km/h, ${w<25?'flat':`${Math.round(w*9.55/50)*50} rpm ${k}`}`; board();
 }
@@ -464,18 +485,18 @@ function toss(at,v){ b.x=at.x;b.y=at.y;b.z=at.z; b.vx=v.x;b.vy=v.y;b.vz=v.z; b.w
 /* Camera control. MediaPipe Hands finds 21 points on one hand, on this device: no picture leaves the page.
    The hand's place moves the racket, its tilt tilts the racket, and pushing towards the camera hits harder. */
 const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/', LINKS=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
-const cam={on:false,seen:-9,x:0,y:1.1,vx:0,vy:0,size:0,push:0,n:V(0,0,-1),up:V(0,1,0),still:0,hands:null,video:null,stream:null};
+const cam={on:false,seen:-9,x:0,y:1.1,vx:0,vy:0,size:0,push:0,n:V(0,0,-1),up:V(0,1,0),still:0,cx:.5,cy:.55,settle:0,lock:0,swing:null,spin:0,grey:null,hands:null,video:null,stream:null};
 const camSay=t=>{ if($('camstate').textContent!==t) $('camstate').textContent=t };
 async function loadHands(){
   if(cam.hands) return;
   let base=CDN; try{ if(location.protocol.startsWith('http')&&(await fetch('hands/hands.binarypb',{method:'HEAD'})).ok) base='hands/' }catch{}   // own copy first
   if(!self.Hands) await new Promise((ok,no)=>{ const e=document.createElement('script'); e.src=base+'hands.js'; e.crossOrigin='anonymous'; e.onload=ok; e.onerror=()=>no(new Error('the hand tracker did not load')); document.head.append(e) });
-  const h=new self.Hands({locateFile:f=>base+f}); h.setOptions({maxNumHands:1,modelComplexity:0,minDetectionConfidence:.5,minTrackingConfidence:.4}); h.onResults(camResult); await h.initialize(); cam.hands=h;
+  const h=new self.Hands({locateFile:f=>base+f}); h.setOptions({maxNumHands:2,modelComplexity:0,minDetectionConfidence:.4,minTrackingConfidence:.3}); h.onResults(camResult); await h.initialize(); cam.hands=h;
 }
 async function camStart(){
   cam.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480},frameRate:{ideal:60}},audio:false});
   const v=cam.video=document.createElement('video'); v.playsInline=true; v.muted=true; v.srcObject=cam.stream; await v.play();
-  await loadHands(); cam.on=true; cam.seen=-9; camLoop();
+  await loadHands(); cam.on=true; Object.assign(cam,{seen:-9,settle:0,swing:null,lock:0,px:undefined}); camLoop();
 }
 function camStop(){ cam.on=false; cam.stream?.getTracks().forEach(t=>t.stop()); cam.stream=null; $('camview').hidden=true }
 async function camLoop(){                                  // one picture at a time, as fast as the device manages
@@ -483,25 +504,57 @@ async function camLoop(){                                  // one picture at a t
     if(v.readyState>1&&v.currentTime!==last){ last=v.currentTime; cam.shot=performance.now(); try{ await cam.hands.send({image:v}) }catch(e){ console.warn(e); camSay('Hand tracking stopped'); break } }
     await new Promise(requestAnimationFrame); }
 }
+const eye=document.createElement('canvas'); eye.width=80; eye.height=60; const eg=eye.getContext('2d',{willReadFrequently:true});
+// A fast hand is only a blur to the tracker. Then follow whatever moves near the place it was last seen.
+function blurAt(img,near){
+  eg.drawImage(img,0,0,80,60); const d=eg.getImageData(0,0,80,60).data, now=new Uint8Array(4800), was=cam.grey; for(let i=0;i<4800;i++) now[i]=(d[i*4]+2*d[i*4+1]+d[i*4+2])>>2; cam.grey=now;
+  if(!was||!near) return null; let sx=0,sy=0,n=0; const cx=near.x*80, cy=near.y*60;
+  for(let y=0;y<60;y++) for(let x=0;x<80;x++){ const e=Math.abs(now[y*80+x]-was[y*80+x]); if(e>26&&Math.hypot(x-cx,y-cy)<30){ sx+=x*e; sy+=y*e; n+=e } }
+  return n>900?{x:sx/n/80,y:sy/n/60}:null;
+}
+function camMove(px,py,now,sure){                          // picture place (0 to 1) to racket place, with speed
+  const dt=now-cam.seen; cam.px=px; cam.py=py;
+  if(dt>.5){ Object.assign(cam,{seen:now,vx:0,vy:0,push:0,spin:0}); cam.x=clamp((cam.cx-px)*3.3,-1.35,1.35); cam.y=clamp(1.08+(cam.cy-py)*2.4,H+.02,1.75); return }
+  const x=clamp((cam.cx-px)*3.3,-1.35,1.35), y=clamp(1.08+(cam.cy-py)*2.4,H+.02,1.75), rx=(x-cam.x)/dt, ry=(y-cam.y)/dt, k=1-Math.exp(-dt*(10+24*Math.hypot(rx,ry)));
+  cam.vx+=((x-cam.x)*k/dt-cam.vx)*.7; cam.vy+=((y-cam.y)*k/dt-cam.vy)*.7; cam.x+=(x-cam.x)*k; cam.y+=(y-cam.y)*k; cam.seen=now;
+}
+function camSwing(){                                       // any brisk move, push or turn of the wrist is a swing; keep its strongest moment
+  const p=Math.hypot(cam.vx,cam.vy)+Math.max(0,cam.push)*1.1+Math.max(0,cam.spin-3)*.3;
+  if(p>1.5&&(!cam.swing||T-cam.swing.t>.3||p>cam.swing.p)) cam.swing={t:T,p,x:cam.vx,y:cam.vy,push:Math.max(0,cam.push)};
+}
+/* Only the racket hand counts. The tracker names hands as if the picture were a mirror, so the names are swapped here.
+   Once locked on, the hand must stay the same one: it may not leap across the picture, and the other hand is ignored. */
+function pickHand(res,now){
+  const want=opt.hand==='right'?'Left':'Right', gap=now-cam.seen, locked=cam.lock>=3&&cam.px!==undefined&&gap<1.2; let best=-1, cost=1e9;
+  (res.multiHandLandmarks||[]).forEach((l,i)=>{
+    let x=0,y=0; for(const k of [0,5,9,13,17]){ x+=l[k].x/5; y+=l[k].y/5 }
+    const h=res.multiHandedness?.[i], mine=h?.label===want, sure=(h?.score??.5)>.8, far=cam.px===undefined?0:Math.hypot(x-cam.px,y-cam.py);
+    if(!mine&&(sure||!locked)) return;                     // the other hand
+    if(locked&&far>.16+Math.max(0,gap)*2.2) return;        // a leap no hand can make
+    const c=far+(mine?0:.3); if(c<cost){ cost=c; best=i }
+  });
+  cam.lock=best<0?(gap>1.2?0:cam.lock):cam.lock+1; return best;
+}
 function camResult(res){
-  const g=$('camcv').getContext('2d'), W2=240, H2=180, l=res.multiHandLandmarks?.[0], w=res.multiHandWorldLandmarks?.[0], now=performance.now()/1000;
+  const g=$('camcv').getContext('2d'), W2=240, H2=180, now=performance.now()/1000, pick=pickHand(res,now), l=res.multiHandLandmarks?.[pick], w=res.multiHandWorldLandmarks?.[pick];
+  const moved=blurAt(res.image,now-cam.seen<.5&&cam.px!==undefined?{x:cam.px,y:cam.py}:null);
   g.save(); g.translate(W2,0); g.scale(-1,1); g.drawImage(res.image,0,0,W2,H2);
   if(l){ g.strokeStyle='#fff'; g.lineWidth=3; g.beginPath(); for(const [a,b2] of LINKS){ g.moveTo(l[a].x*W2,l[a].y*H2); g.lineTo(l[b2].x*W2,l[b2].y*H2) } g.stroke(); g.fillStyle='#ff6a2b'; for(const p of l){ g.beginPath(); g.arc(p.x*W2,p.y*H2,3.5,0,7); g.fill() } }
-  g.restore(); if(!l) return;
+  else if(moved){ g.strokeStyle='#ff6a2b'; g.lineWidth=5; g.beginPath(); g.arc(moved.x*W2,moved.y*H2,18,0,7); g.stroke() }
+  g.restore();
+  if(!l){ if(moved){ camMove(moved.x,moved.y,now); camSwing() } return }
   let px=0,py=0; for(const i of [0,5,9,13,17]){ px+=l[i].x/5; py+=l[i].y/5 }
-  const asp=res.image.width/res.image.height||4/3, size=Math.max(Math.hypot((l[0].x-l[9].x)*asp,l[0].y-l[9].y),Math.hypot((l[5].x-l[17].x)*asp,l[5].y-l[17].y)*1.25);
-  // the middle 60 % of the picture covers the whole reach, so nobody has to stretch out of view
-  const x=clamp((.5-px)*3.5,-1.35,1.35), y=clamp(1.22-(py-.5)*1.75,H+.02,1.75), dt=now-cam.seen;
-  if(dt>.35){ Object.assign(cam,{x,y,vx:0,vy:0,size,push:0}) }
-  else { // steady when slow, immediate when fast
-    const rx=(x-cam.x)/dt, ry=(y-cam.y)/dt, k=1-Math.exp(-dt*(9+22*Math.hypot(rx,ry)));
-    cam.vx+=((x-cam.x)*k/dt-cam.vx)*.6; cam.vy+=((y-cam.y)*k/dt-cam.vy)*.6; cam.x+=(x-cam.x)*k; cam.y+=(y-cam.y)*k;
-    const ps=Math.log(size/cam.size)/dt; cam.push+=(ps-cam.push)*.35; cam.size+=(size-cam.size)*.5; }
-  cam.seen=now;
+  const gap=now-cam.seen, asp=res.image.width/res.image.height||4/3, size=Math.max(Math.hypot((l[0].x-l[9].x)*asp,l[0].y-l[9].y),Math.hypot((l[5].x-l[17].x)*asp,l[5].y-l[17].y)*1.25);
+  if(gap<.35&&cam.size){ cam.push+=(clamp(Math.log(size/cam.size)/gap,-6,6)-cam.push)*.4; cam.size+=(size-cam.size)*.5 } else { cam.push=0; cam.size=size }
+  if(cam.settle<.8){ // wherever the hand rests at first becomes the middle
+    cam.settle+=gap<.35?gap:0; cam.cx+=(clamp(px,.25,.75)-cam.cx)*.3; cam.cy+=(clamp(py,.35,.75)-cam.cy)*.3 }
+  camMove(px,py,now);
   const q=w||l, P=i=>V(-q[i].x,-q[i].y,q[i].z), o=P(0), m=P(9).sub(o), c=P(5).sub(o).cross(P(17).sub(o)); // camera view to player view
-  if(c.lengthSq()>1e-9&&m.lengthSq()>1e-9){ c.normalize(); if(c.z>0) c.negate(); cam.n.lerp(c,.4).normalize(); cam.up.lerp(m.normalize(),.4).normalize() }
+  if(c.lengthSq()>1e-9&&m.lengthSq()>1e-9){ c.normalize(); if(c.z>0) c.negate(); const old=cam.n.clone(); cam.n.lerp(c,.45).normalize(); cam.up.lerp(m.normalize(),.45).normalize(); cam.spin+=((gap<.35?old.angleTo(cam.n)/gap:0)-cam.spin)*.5 }
+  camSwing();
 }
-const camSees=()=>performance.now()/1000-cam.seen<.35;
+const camSees=()=>performance.now()/1000-cam.seen<.6;
+const REACH=[1.5,1,.65];                                    // how far off the hand may be, by robot level
 function mouseMove(dt){
   if(T>=mouseThink){ mouseThink=1e9; mousePlan=intercept(0,null,1) }
   const z=mousePlan&&S.last===1&&S.st==='rally'?clamp(mousePlan.p.z,.45,L/2+.6):L/2+.2;
@@ -510,7 +563,9 @@ function mouseMove(dt){
   if(cam.on){                                              // carry the motion on between pictures; hold still if the hand is lost
     const age=clamp(performance.now()/1000-cam.seen,0,.09), f=1-Math.exp(-dt*34), see=camSees();
     x=mp.x+(clamp(cam.x+(see?cam.vx*age:0),-1.35,1.35)-mp.x)*f; y=mp.y+(clamp(cam.y+(see?cam.vy*age:0),H+.02,1.75)-mp.y)*f;
-    const mine=S.mode==='match'&&S.server===0&&S.st==='ready'; camSay(!see?'Show your hand to the camera':mine?'Hold still to serve':'I see your hand');
+    // as the ball arrives the racket is drawn to it: you supply the swing
+    if(mousePlan&&S.last===1&&S.st==='rally'&&see&&Math.hypot(cam.x-mousePlan.p.x,(cam.y-mousePlan.p.y)*.6)<REACH[opt.level]){ const near=clamp((.6-(mousePlan.t-T))/.45,0,1), g2=T>mousePlan.t?V(b.x,b.y,0):mousePlan.p, pull=.95*near*near*(3-2*near); x+=(g2.x-x)*pull; y+=(clamp(g2.y,H+.02,1.75)-y)*pull }
+    const mine=S.mode==='match'&&S.server===0&&S.st==='ready'; camSay(!see?`Show your ${opt.hand} hand to the camera`:mine?'Hold still to serve':mousePlan&&S.last===1?'Swing when the ring closes':'I see your hand');
     cam.still=mine&&see&&Math.hypot(cam.vx,cam.vy)<.45?cam.still+dt:0; if(cam.still>1){ cam.still=0; askToss() }
   }
   sw.lerp(va.set((x-mp.x)/dt,(y-mp.y)/dt,0),1-Math.exp(-dt/.05)); mp.x=x; mp.y=y;
@@ -520,15 +575,24 @@ function mouseMove(dt){
 function mouseHit(serve){
   const chop=ptr.chop||held('ShiftLeft','ShiftRight'), side=held('KeyD','ArrowRight')-held('KeyA','ArrowLeft'), far=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
   const w=V(chop?clamp(110+sw.length()*30,110,280):clamp(-sw.y*70,-330,260)-(serve?0:25),clamp(sw.x*30,-120,120),0);
-  const tx=side?side*.6:clamp(sw.x*.22-b.x*.2,-.66,.66), deep=far?(far>0?1.2:.5):clamp(.8+sw.length()*.08,.6,1.22);
-  const sp=clamp(4.6+sw.length()*.6+(ptr.down?2.5:0)+(cam.on?clamp(cam.push*1.6,0,3):0),4,11), rub=RUBBER[opt.rubber];
+  const tx=side?side*.6:clamp(sw.x*.22-b.x*.2+(cam.on?clamp(cam.n.x,-.6,.6)*.5:0),-.66,.66), deep=far?(far>0?1.2:.5):clamp(.8+sw.length()*.08,.6,1.22);
+  const sp=clamp(4.6+sw.length()*.6+(ptr.down?2.5:0)+(cam.on?clamp((cam.swing?.push||0)*.8,0,2.5):0),4,11), rub=RUBBER[opt.rubber];
   const g=plan(b,w,rub,q=>serve?aimServe(b,q,tx,-deep):aim(b,q,tx,-deep,sp)), v=g.v;
   const e=.008+Math.max(0,sw.length()-5)*.006; v.x+=gauss()*e*6; v.y+=gauss()*e*5; v.z*=1+gauss()*e;
   pock('bat',swingHit(b,swingFor(b,v,g.w,rub),rub),b); onBat(0); tell();
 }
+function camContact(){                                    // a swing up to 0.4 s early or 0.2 s late still counts; a still hand blocks
+  if(S.server===0&&S.st==='toss'){ if(b.vy<-.8&&b.y<Math.max(mp.y,H+.12)+.08){ const g=cam.swing&&T-cam.swing.t<.6?cam.swing:null; sw.set(g?g.x:0,g?g.y:0,0).clampLength(0,7); mouseHit(true); cam.swing=null } return }
+  if(S.st!=='rally'||S.last!==1||!S.landed||!mousePlan||T<mousePlan.t||T>mousePlan.t+.2||!camSees()) return;
+  const off=Math.hypot(cam.x-mousePlan.p.x,(cam.y-mousePlan.p.y)*.6), g=cam.swing&&cam.swing.t>mousePlan.t-.4?cam.swing:null;
+  if(off>REACH[opt.level]||(!g&&off>.5)||b.y<H+.04) return;
+  if(!g&&Math.hypot(cam.vx,cam.vy)>.7&&T<mousePlan.t+.12) return;        // already on the move: wait for the swing itself
+  sw.set(g?g.x:0,g?g.y:0,0).clampLength(0,7); mouseHit(false); cam.swing=null; mousePlan=null;
+}
 function mouseContact(){
-  if(S.server===0&&S.st==='toss'){ if(b.vy<-.8&&b.y<Math.max(mp.y,H+.12)+.06&&Math.abs(b.x-mp.x)<(cam.on?.4:.25)) mouseHit(true); return }
-  if(S.st==='rally'&&S.last===1&&S.landed&&b.vz>0&&b.pz<mp.z&&b.z>=mp.z&&Math.hypot(b.x-mp.x,b.y-mp.y)<(cam.on?.21:.15)) mouseHit(false);
+  if(cam.on) return camContact();
+  if(S.server===0&&S.st==='toss'){ if(b.vy<-.8&&b.y<Math.max(mp.y,H+.12)+.06&&Math.abs(b.x-mp.x)<.32) mouseHit(true); return }
+  if(S.st==='rally'&&S.last===1&&S.landed&&b.vz>0&&b.pz<mp.z&&b.z>=mp.z&&Math.hypot(b.x-mp.x,b.y-mp.y)<.2) mouseHit(false);
 }
 
 /* ───────── VR controllers ───────── */
@@ -538,6 +602,7 @@ for(let i=0;i<2;i++){ const g=renderer.xr.getControllerGrip(i); rig.add(g);
   g.addEventListener('disconnected',()=>{ for(const h in hands) if(hands[h].g===g) delete hands[h] }) }
 function buzz(v){ const gp=hands[opt.hand]?.src.gamepad, a=clamp(v/9,.15,1); try{ (gp?.hapticActuators?.[0]?.pulse?.(a,18+a*22)||gp?.vibrationActuator?.playEffect?.('dual-rumble',{duration:18+a*22,strongMagnitude:a,weakMagnitude:a}))?.catch?.(()=>{}) }catch{} }
 const palm=V(.042,.05,.042), toGrip=new THREE.Matrix4().makeBasis(V(0,1,0),V(0,0,-1),V(-1,0,0)), qGrip=new THREE.Quaternion().setFromRotationMatrix(toGrip), qt=new THREE.Quaternion(), XA=V(1,0,0);
+const guide=add(new THREE.TorusGeometry(1,.07,8,40),new THREE.MeshBasicMaterial({color:'#fff',transparent:true,opacity:.85,depthTest:false})); guide.visible=false;
 const cursor=add(new THREE.SphereGeometry(.03,14,10),mat('#e8b48f'));
 function vrInput(dt){
   rig.updateMatrixWorld(true); const off=opt.hand==='right'?'left':'right', R1=hands[opt.hand], O=hands[off];
@@ -562,7 +627,7 @@ function vrInput(dt){
 /* ───────── Frame loop ───────── */
 let last=0, orbit=0;
 function frame(now){
-  const dt=clamp((now-last)/1000,.001,.1); last=now; tickGame(dt); draw(dt); renderer.render(scene,camera);
+  const dt=clamp((now-last)/1000,.001,.1); last=now; tickGame(cam.on&&!xr()&&opt.level===0?dt*.78:dt);   // camera play on Easy runs a little slower draw(dt); renderer.render(scene,camera);
 }
 function tickGame(dt){
   const vr=xr(), play=S.mode!=='attract';
@@ -594,17 +659,19 @@ function draw(dt){
   const play=S.mode!=='attract'; ballMesh.position.set(b.x,b.y,b.z);
   const w=Math.hypot(b.wx,b.wy,b.wz); if(w>.1) ballMesh.quaternion.premultiply(spin.setFromAxisAngle(va.set(b.wx/w,b.wy/w,b.wz/w),w*dt)).normalize();
   hist.unshift([b.x,b.y,b.z]); hist.length=Math.min(hist.length,TR+1); if(S.st==='ready') hist.length=0;
-  const col=w<40?'#ffffff':b.wx*Math.sign(b.vz||1)>0?'#ffb25e':'#8fd4ff';   // warm = topspin, cool = backspin
-  trail.forEach((m,i)=>{ const p=hist[i+1]; m.visible=!!p&&S.st==='rally'; if(p){ m.position.set(...p); m.material.color.set(col) } });
+  runFx(dt); const hot=fx.glow>0&&S.last===0, col=hot?fx.color:w<40?'#ffffff':b.wx*Math.sign(b.vz||1)>0?'#ffb25e':'#8fd4ff';   // warm = topspin, cool = backspin
+  trail.forEach((m,i)=>{ const p=hist[i+1]; m.visible=!!p&&S.st==='rally'; if(p){ m.position.set(...p); m.material.color.set(col); m.material.opacity=(hot?.85:.3)*(1-i/TR); m.scale.setScalar(hot?1.5:1) } });
   for(const a of ai){ const i=a.i, r=bots[i], on=i===1||!play; r.show(on); if(!on) continue;
     va.set(a.s*.5,.55,0).addScaledVector(a.n,-va.dot(a.n)).normalize(); vb.copy(va).cross(a.n); rk[i].quaternion.slerp(q1.setFromRotationMatrix(m4.makeBasis(vb,va,a.n)),Math.min(1,dt*20)); rk[i].position.copy(a.p);
     a.body.x+=(a.p.x-a.s*.42-a.body.x)*Math.min(1,dt*5); a.body.z+=(a.p.z+a.s*.42-a.body.z)*Math.min(1,dt*4); if(a.body.z*a.s<L/2+.4) a.body.z=a.s*(L/2+.4);
     r.g.position.copy(a.body); r.g.rotation.y=i?0:Math.PI; r.head.lookAt(b.x,clamp(b.y,.7,1.8),b.z);
     const sh=V(a.body.x+a.s*.22,1.32,a.body.z-a.s*.04), hd=V(0,-.13,0).applyQuaternion(rk[i].quaternion).add(a.p), el=sh.clone().add(hd).multiplyScalar(.5).add(V(a.s*.08,-.16,a.s*.06));
     rod(r.arm[0],sh,el); rod(r.arm[1],el,hd); r.elbow.position.copy(el); r.hand.position.copy(hd) }
+  const due=cam.on&&play&&mousePlan&&S.last===1&&S.st==='rally'?mousePlan.t-T:-1; guide.visible=due>-.12;   // closes on the ball's arrival point: swing when it is smallest
+  if(guide.visible){ guide.position.copy(mousePlan.p); guide.scale.setScalar(.1+Math.max(0,due)*.55); guide.material.color.set(due<.22?'#ffe14d':'#ffffff') }
   if(play){ rk[0].visible=!xr()||pl.on; rk[0].position.copy(pl.p); rk[0].quaternion.copy(pl.q) }
   if(!xr()){ cursor.visible=false; const asp=innerWidth/innerHeight; camera.fov=clamp(46/Math.min(1,asp*.85),46,80);
-    if(play){ rig.position.set(0,0,0); camera.position.set(0,1.72,L/2+1.75); camera.lookAt(0,1.02,-.4) }
+    if(play){ rig.position.set(0,0,0); camera.position.set(0,1.72,L/2+1.75); camera.lookAt(0,1.02,-.4); if(fx.shake>.001){ camera.position.x+=rnd(-1,1)*fx.shake; camera.position.y+=rnd(-1,1)*fx.shake } }
     else { orbit+=dt*.06; const a=.75+Math.sin(orbit)*.45, d=4.5; rig.position.set(0,0,0); camera.position.set(Math.sin(a)*d,1.95,Math.cos(a)*d); camera.lookAt(0,.8,0);
       camera.fov=clamp(42/Math.min(1,camera.aspect*.75),42,75) }
     camera.updateProjectionMatrix() }
@@ -640,7 +707,7 @@ $('vr').onclick=async()=>{ audio(); try{
     :'No headset found. Open this page over https in your headset’s browser, for example on a Meta Quest. You can still play on this device without one.' })();
 document.fonts?.load('600 40px Unbounded').then(board,()=>{}); document.fonts?.load('600 40px Figtree').then(board,()=>{});
 begin('attract'); renderer.setAnimationLoop(frame);
-window.tt={cam,trackRacket,vrContact,swingFor,swingHit,RUBBER,V,Q:THREE.Quaternion,S,b,ai,step,trial,strike,ballState,tickGame,draw,render:()=>renderer.render(scene,camera),renderer,opt,ptr,camera,pl,hands,get mousePlan(){return mousePlan},mp};
+window.tt={cam,time:()=>T,rate:()=>cam.on&&opt.level===0?.78:1,trackRacket,vrContact,swingFor,swingHit,RUBBER,V,Q:THREE.Quaternion,S,b,ai,step,trial,strike,ballState,tickGame,draw,render:()=>renderer.render(scene,camera),renderer,opt,ptr,camera,pl,hands,get mousePlan(){return mousePlan},mp};
 </script>
 </body>
 </html>

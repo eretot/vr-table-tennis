@@ -20,7 +20,7 @@ WebXR needs an https address. With GitHub Pages: Settings → Pages → Deploy f
 
 ## Play with a webcam
 
-Press **Play with camera** and hold your hand up as if it held a racket. The racket follows your hand and its tilt, and pushing towards the camera hits harder. To serve, hold your hand still for a second, then swing. Pictures are processed on your own device and never uploaded.
+Press **Play with camera** and hold up your racket hand (right by default, set it with "Racket hand"). Only that hand is followed. As the ball arrives a ring closes on it and the racket is drawn there; swing when the ring is smallest. Up to about 0.4 s early or 0.2 s late still counts, and a still hand blocks. To serve, hold your hand still for a second, then swing. Pictures are processed on your own device and never uploaded.
 
 `hands/` holds [MediaPipe Hands](https://www.npmjs.com/package/@mediapipe/hands) 0.4 by Google (Apache 2.0). Keep it next to `index.html`; without it the game loads the same files from jsDelivr.
 
@@ -50,6 +50,7 @@ On a phone or tablet, drag to move the racket and tap to serve.
 | Table | Tuned so a 30 cm drop rebounds 23 cm, as the ITTF rules ask; friction turns spin into kick and back |
 | Racket | Speed-dependent restitution, Coulomb friction and elastic grip, using the racket's velocity at the point of contact |
 | Collision | Continuous: the ball's path is swept in the racket's own frame against the faces, rim and handle |
+| Blade | Larger than a normal racket (17.6 × 18.6 cm), and hits up to 12 mm past the rim count |
 | Robot | Solves for a racket angle and swing, then hits through the same impact model |
 
 The PC, camera and touch modes choose the landing area for you, then play the shot through the same impact model. In VR nothing is corrected unless "VR aim help" is on.
