@@ -1,6 +1,6 @@
 # VR table tennis
 
-A table tennis game for VR headsets, in one HTML file. It runs in the headset's browser through WebXR, with nothing to install. There is also a mouse and touch mode.
+A table tennis game for VR headsets and PC, in one HTML file. It runs in the browser (VR through WebXR), with nothing to install. It also works by touch.
 
 - Match to 11 against a robot (easy, medium, hard), with serves, lets and deuce, or a ball machine for practice
 - Three racket rubbers with different grip and bounce
@@ -8,7 +8,7 @@ A table tennis game for VR headsets, in one HTML file. It runs in the headset's 
 
 ## Play in VR
 
-WebXR needs an https address. With GitHub Pages: Settings → Pages → Deploy from a branch → `main` / root, then open the page's address in the headset's browser and press **Enter VR**.
+WebXR needs an https address. With GitHub Pages: Settings → Pages → Deploy from a branch → `main` / root, then open the page's address in the headset's browser and press **Play in VR**.
 
 | Control | Action |
 | --- | --- |
@@ -18,7 +18,21 @@ WebXR needs an https address. With GitHub Pages: Settings → Pages → Deploy f
 | A / X | Change the robot's level |
 | B / Y | Swap racket hand |
 
-With a mouse or finger, move to place the racket and swing through the ball. Swing up for topspin, down for backspin.
+## Play on PC
+
+Open the page in any modern browser and press **Play on PC**.
+
+| Control | Action |
+| --- | --- |
+| Mouse | Move and swing the racket (swing up for topspin, down for backspin) |
+| Click or Space | Toss the ball to serve |
+| Hold left button | Hit harder |
+| Hold right button or Shift | Backspin |
+| A / D or ← / → | Aim left or right |
+| W / S or ↑ / ↓ | Aim deep or short |
+| Esc | Menu |
+
+On a phone or tablet, drag to move the racket and tap to serve.
 
 ## Physics
 
@@ -32,7 +46,7 @@ With a mouse or finger, move to place the racket and swing through the ball. Swi
 | Collision | Continuous: the ball's path is swept in the racket's own frame against the faces, rim and handle |
 | Robot | Solves for a racket angle and swing, then hits through the same impact model |
 
-The mouse mode chooses the landing area for you, then plays the shot through the same impact model. In VR nothing is corrected unless "VR aim help" is on.
+The PC and touch mode chooses the landing area for you, then plays the shot through the same impact model. In VR nothing is corrected unless "VR aim help" is on.
 
 Simplifications: drag is constant with speed, the rubber is an impulse model rather than a deforming sponge, and the racket's motion is interpolated between tracking frames.
 

@@ -32,6 +32,9 @@ legend{padding:0 0 6px;font-size:14px}
 #vrnote{margin:0;max-width:68ch;font-size:15px}
 #hud{position:fixed;inset:12px 12px auto;display:flex;justify-content:space-between;align-items:start;pointer-events:none}
 #hud button{pointer-events:auto;min-height:44px;background:#0d2c38;color:#fff}
+#keys{margin:0;padding:12px 16px;border-radius:18px;background:#0d2c38e6;display:grid;grid-template-columns:auto auto;gap:2px 14px;font-size:14px}
+#keys dt{font-weight:600}#keys dd{margin:0}
+@media(pointer:coarse),(max-width:900px){#keys{display:none}}
 #hint{position:fixed;inset:auto 0 18px;text-align:center;pointer-events:none;padding:0 16px}
 #hint span{display:inline-block;background:#0d2c38e6;border-radius:18px;padding:8px 16px;font-weight:600}
 @media(min-width:800px){#menu{inset:0 auto 0 0;width:380px;display:grid;align-items:center;padding:28px 0}#menu>div{margin:0;padding:0 28px;gap:24px}#menu .row{gap:18px}}
@@ -40,7 +43,8 @@ legend{padding:0 0 6px;font-size:14px}
 </head>
 <body>
 <canvas id="c" aria-label="Table tennis hall with a robot opponent"></canvas>
-<div id="hud" hidden><button id="back">Menu</button></div>
+<div id="hud" hidden><button id="back">Menu</button>
+<dl id="keys"><dt>Mouse</dt><dd>move and swing the racket</dd><dt>Click or Space</dt><dd>toss the ball to serve</dd><dt>Swing up</dt><dd>topspin</dd><dt>Hold left button</dt><dd>hit harder</dd><dt>Hold right button or Shift</dt><dd>backspin</dd><dt>A D or ← →</dt><dd>aim left or right</dd><dt>W S or ↑ ↓</dt><dd>aim deep or short</dd><dt>Esc</dt><dd>menu</dd></dl></div>
 <div id="hint" role="status" hidden><span id="hinttext"></span></div>
 <main id="menu"><div>
   <h1>VR table tennis</h1>
@@ -63,7 +67,7 @@ legend{padding:0 0 6px;font-size:14px}
       <label><input type="radio" name="help" value="0" checked>Off</label>
       <label><input type="radio" name="help" value="1">Light</label></div></fieldset>
   </form>
-  <div class="row"><button id="vr" hidden>Enter VR</button><button id="flat">Play with mouse or touch</button></div>
+  <div class="row"><button id="flat">Play on PC</button><button id="vr" class="ghost" disabled>Play in VR</button></div>
   <p id="vrnote">Checking for a headset…</p>
 </div></main>
 
@@ -310,10 +314,11 @@ function newPoint(){
   Object.assign(S,{st:'ready',last:-1,landed:false,serve:true,own:false,net:false,wait:isAI(S.server)?1:0});
   for(const a of ai) a.plan=null, a.swing=null;
   if(S.mode==='feed'){ S.server=1; S.wait=.8; say('Return the ball onto the far side') }
-  else say(S.server===0&&S.mode==='match'?(xr()?'Your serve. Squeeze the trigger, toss, let go':'Your serve. Click or tap to toss'):`${who(S.server)} to serve`);
+  else say(S.server===0&&S.mode==='match'?(xr()?'Your serve. Squeeze the trigger, toss, let go':(coarse?'Your serve. Tap to toss':'Your serve. Click or press Space')):`${who(S.server)} to serve`);
 }
 function point(i,why){
-  if(S.st!=='rally') return; S.st='over'; S.wait=1.5;
+  if(S.st!=='rally') return; if(S.score[0]+S.score[1]>2||S.good>4) $('keys').hidden=true;
+  S.st='over'; S.wait=1.5;
   if(S.mode==='feed'){ say(i===0?'On the table':why); board(); return }
   S.score[i]++; const [p,q]=S.score;
   if(Math.max(p,q)>10&&Math.abs(p-q)>1){ S.games[i]++; S.wait=5; S.st='won'; say(`${who(i)} ${who(i)==='You'?'win':'wins'} the game ${Math.max(p,q)}–${Math.min(p,q)}`) }
@@ -439,10 +444,18 @@ function tell(){
 }
 
 /* Mouse and touch: you place the racket and swing; depth and landing are helped */
+const coarse=matchMedia('(pointer:coarse)').matches;
 const ptr={x:0,y:0,down:false}; let wantToss=false; const ray=new THREE.Raycaster(), sw=V(), mp=V(.2,1,L/2+.2); let mousePlan=null, mouseThink=1e9;
-$('c').addEventListener('pointermove',e=>{ ptr.x=e.clientX/innerWidth*2-1; ptr.y=1-e.clientY/innerHeight*2 });
-$('c').addEventListener('pointerdown',e=>{ ptr.x=e.clientX/innerWidth*2-1; ptr.y=1-e.clientY/innerHeight*2; ptr.down=true; audio(); if(S.mode==='match'&&S.server===0&&S.st==='ready'&&!xr()) wantToss=true });
-addEventListener('pointerup',()=>ptr.down=false); addEventListener('pointercancel',()=>ptr.down=false);
+const point2=e=>{ ptr.x=e.clientX/innerWidth*2-1; ptr.y=1-e.clientY/innerHeight*2; ptr.down=!!(e.buttons&1); ptr.chop=!!(e.buttons&2) };
+$('c').addEventListener('pointermove',point2);
+$('c').addEventListener('pointerdown',e=>{ point2(e); audio(); if(e.button===0) askToss() });
+$('c').addEventListener('contextmenu',e=>e.preventDefault());
+for(const t of ['pointerup','pointercancel']) addEventListener(t,e=>{ ptr.down=!!(e.buttons&1); ptr.chop=!!(e.buttons&2) });
+function askToss(){ if(S.mode==='match'&&S.server===0&&S.st==='ready'&&!xr()) wantToss=true }
+const keys=new Set(), held=(...k)=>k.some(c=>keys.has(c));   // physical key positions, so any keyboard layout works
+addEventListener('keydown',e=>{ if(S.mode==='attract'||xr()||e.ctrlKey||e.metaKey||e.altKey) return; keys.add(e.code);
+  if(/^(Space|Arrow)/.test(e.code)){ e.preventDefault(); if(e.code==='Space'&&!e.repeat){ audio(); askToss() } } });
+addEventListener('keyup',e=>keys.delete(e.code)); addEventListener('blur',()=>{ keys.clear(); ptr.down=ptr.chop=false });
 function toss(at,v){ b.x=at.x;b.y=at.y;b.z=at.z; b.vx=v.x;b.vy=v.y;b.vz=v.z; b.wx=b.wy=b.wz=0; S.st='toss'; lastEv=T; pl.has=false }
 function mouseMove(dt){
   if(T>=mouseThink){ mouseThink=1e9; mousePlan=intercept(0,null,1) }
@@ -450,11 +463,13 @@ function mouseMove(dt){
   mp.z+=(z-mp.z)*Math.min(1,dt*9); ray.setFromCamera(ptr,camera);
   const d=ray.ray.direction, o=ray.ray.origin, k=(mp.z-o.z)/d.z, x=clamp(o.x+d.x*k,-1.35,1.35), y=clamp(o.y+d.y*k,H+.02,1.75);
   sw.lerp(va.set((x-mp.x)/dt,(y-mp.y)/dt,0),1-Math.exp(-dt/.05)); mp.x=x; mp.y=y;
-  const zx=V(clamp(-sw.x*.06,-.4,.4)-x*.15,clamp(-sw.y*.12,-.6,.45),-1).normalize(), yx=V(opt.hand==='left'?.5:-.5,1,0); yx.addScaledVector(zx,-yx.dot(zx)).normalize();
+  const zx=V(clamp(-sw.x*.06,-.4,.4)-x*.15,ptr.chop||held('ShiftLeft','ShiftRight')?.45:clamp(-sw.y*.12,-.6,.45),-1).normalize(), yx=V(opt.hand==='left'?.5:-.5,1,0); yx.addScaledVector(zx,-yx.dot(zx)).normalize();
   q1.setFromRotationMatrix(m4.makeBasis(va.copy(yx).cross(zx),yx,zx)); pl.q.slerp(q1,Math.min(1,dt*18)); pl.p.copy(mp);
 }
 function mouseHit(serve){
-  const w=V(clamp(-sw.y*70,-330,260)-(serve?0:25),clamp(sw.x*30,-120,120),0), tx=clamp(sw.x*.22-b.x*.2,-.66,.66), deep=clamp(.8+sw.length()*.08,.6,1.22);
+  const chop=ptr.chop||held('ShiftLeft','ShiftRight'), side=held('KeyD','ArrowRight')-held('KeyA','ArrowLeft'), far=held('KeyW','ArrowUp')-held('KeyS','ArrowDown');
+  const w=V(chop?clamp(110+sw.length()*30,110,280):clamp(-sw.y*70,-330,260)-(serve?0:25),clamp(sw.x*30,-120,120),0);
+  const tx=side?side*.6:clamp(sw.x*.22-b.x*.2,-.66,.66), deep=far?(far>0?1.2:.5):clamp(.8+sw.length()*.08,.6,1.22);
   const sp=clamp(4.6+sw.length()*.6+(ptr.down?2.5:0),4,11), rub=RUBBER[opt.rubber];
   const g=plan(b,w,rub,q=>serve?aimServe(b,q,tx,-deep):aim(b,q,tx,-deep,sp)), v=g.v;
   const e=.008+Math.max(0,sw.length()-5)*.006; v.x+=gauss()*e*6; v.y+=gauss()*e*5; v.z*=1+gauss()*e;
@@ -554,9 +569,9 @@ addEventListener('resize',size); new ResizeObserver(size).observe($('menu')); si
 /* ───────── Menu ───────── */
 function sync(){ for(const k of ['mode','level','rubber','hand','help']) for(const e of $('opts').elements[k]) e.checked=e.value===String(opt[k]) }
 $('opts').addEventListener('change',e=>{ const k=e.target.name; opt[k]=k==='level'||k==='help'?+e.target.value:e.target.value; save() }); $('opts').addEventListener('submit',e=>e.preventDefault()); sync();
-function ui(playing){ $('menu').hidden=playing; $('hud').hidden=$('hint').hidden=!playing; size() }
-function menu(){ ui(false); begin('attract'); $($('vr').hidden?'flat':'vr').focus({preventScroll:true}) }
-$('flat').onclick=()=>{ audio(); ui(true); begin(opt.mode) };
+function ui(playing){ $('menu').hidden=playing; $('hud').hidden=$('hint').hidden=!playing; $('c').style.cursor=playing?'none':''; keys.clear(); size() }
+function menu(){ ui(false); begin('attract'); $($('vr').disabled?'flat':'vr').focus({preventScroll:true}) }
+$('flat').onclick=()=>{ audio(); $('keys').hidden=false; ui(true); begin(opt.mode) };
 $('back').onclick=()=>menu(); addEventListener('keydown',e=>{ if(e.key==='Escape'&&S.mode!=='attract'&&!xr()) menu() });
 $('vr').onclick=async()=>{ audio(); try{
   const s=await navigator.xr.requestSession('immersive-vr',{requiredFeatures:['local-floor']}); s.addEventListener('end',()=>{ menu(); size() });
@@ -564,10 +579,10 @@ $('vr').onclick=async()=>{ audio(); try{
   ui(true); begin(opt.mode);
 }catch(e){ $('vrnote').textContent='The headset refused to start VR: '+e.message } };
 (async()=>{ let ok=false; try{ ok=!!navigator.xr&&await navigator.xr.isSessionSupported('immersive-vr') }catch{}
-  const framed=self!==top; $('vr').hidden=$('aimset').hidden=!ok; $('flat').classList.toggle('ghost',ok);
+  const framed=self!==top; $('vr').disabled=$('aimset').hidden=!ok; $('vr').classList.toggle('ghost',!ok); $('flat').classList.toggle('ghost',ok); if(coarse) $('flat').textContent=ok?'Play without VR':'Play by touch';
   $('vrnote').textContent=ok?'Headset ready. Clear about two metres around you. Racket trigger and stick: toss with one controller, tilt the racket. A or X changes the robot, B or Y swaps hands.'
     :framed?'VR can’t start inside this preview. For VR, host the game file on an https address and open it in your headset’s browser.'
-    :'No headset found. Open this page over https in your headset’s browser, for example on a Meta Quest. The mouse and touch version works here.' })();
+    :'No headset found. Open this page over https in your headset’s browser, for example on a Meta Quest. You can still play on this device without one.' })();
 document.fonts?.load('600 40px Unbounded').then(board,()=>{}); document.fonts?.load('600 40px Figtree').then(board,()=>{});
 begin('attract'); renderer.setAnimationLoop(frame);
 window.tt={trackRacket,vrContact,swingFor,swingHit,RUBBER,V,Q:THREE.Quaternion,S,b,ai,step,trial,strike,ballState,tickGame,draw,render:()=>renderer.render(scene,camera),renderer,opt,ptr,camera,pl,hands,get mousePlan(){return mousePlan},mp};
