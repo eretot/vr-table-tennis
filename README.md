@@ -1,5 +1,7 @@
 # VR table tennis
 
+**Play it: https://eretot.github.io/vr-table-tennis/**
+
 A table tennis game for VR headsets and PC, in one HTML file. It runs in the browser (VR through WebXR), with nothing to install. It also works by touch.
 
 - Match to 11 against a robot (easy, medium, hard), with serves, lets and deuce, or a ball machine for practice

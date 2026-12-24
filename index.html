@@ -627,7 +627,8 @@ function vrInput(dt){
 /* ───────── Frame loop ───────── */
 let last=0, orbit=0;
 function frame(now){
-  const dt=clamp((now-last)/1000,.001,.1); last=now; tickGame(cam.on&&!xr()&&opt.level===0?dt*.78:dt);   // camera play on Easy runs a little slower draw(dt); renderer.render(scene,camera);
+  const dt=clamp((now-last)/1000,.001,.1); last=now; tickGame(cam.on&&!xr()&&opt.level===0?dt*.78:dt);   // camera play on Easy runs a little slower
+  draw(dt); renderer.render(scene,camera);
 }
 function tickGame(dt){
   const vr=xr(), play=S.mode!=='attract';
@@ -701,7 +702,7 @@ $('vr').onclick=async()=>{ audio(); try{
   ui(true); begin(opt.mode);
 }catch(e){ $('vrnote').textContent='The headset refused to start VR: '+e.message } };
 (async()=>{ let ok=false; try{ ok=!!navigator.xr&&await navigator.xr.isSessionSupported('immersive-vr') }catch{}
-  const framed=self!==top; $('vr').disabled=$('aimset').hidden=!ok; $('vr').classList.toggle('ghost',!ok); $('flat').classList.toggle('ghost',ok); if(coarse) $('flat').textContent=ok?'Play without VR':'Play by touch';
+  const framed=window.self!==window.top; $('vr').disabled=$('aimset').hidden=!ok; $('vr').classList.toggle('ghost',!ok); $('flat').classList.toggle('ghost',ok); if(coarse) $('flat').textContent=ok?'Play without VR':'Play by touch';
   $('vrnote').textContent=ok?'Headset ready. Clear about two metres around you. Racket trigger and stick: toss with one controller, tilt the racket. A or X changes the robot, B or Y swaps hands.'
     :framed?'VR can’t start inside this preview. For VR, host the game file on an https address and open it in your headset’s browser.'
     :'No headset found. Open this page over https in your headset’s browser, for example on a Meta Quest. You can still play on this device without one.' })();
