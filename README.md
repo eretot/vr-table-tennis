@@ -1,0 +1,41 @@
+# VR table tennis
+
+A table tennis game for VR headsets, in one HTML file. It runs in the headset's browser through WebXR, with nothing to install. There is also a mouse and touch mode.
+
+- Match to 11 against a robot (easy, medium, hard), with serves, lets and deuce, or a ball machine for practice
+- Three racket rubbers with different grip and bounce
+- Haptics, positional sound, left- or right-handed play
+
+## Play in VR
+
+WebXR needs an https address. With GitHub Pages: Settings → Pages → Deploy from a branch → `main` / root, then open the page's address in the headset's browser and press **Enter VR**.
+
+| Control | Action |
+| --- | --- |
+| Free hand, trigger | Squeeze, toss the ball, let go |
+| Free hand, stick | Move around |
+| Racket hand, stick up/down | Adjust the racket angle |
+| A / X | Change the robot's level |
+| B / Y | Swap racket hand |
+
+With a mouse or finger, move to place the racket and swing through the ball. Swing up for topspin, down for backspin.
+
+## Physics
+
+| What | Model |
+| --- | --- |
+| Ball | 2.7 g, 40 mm hollow sphere, I = ⅔mr² |
+| Air | Quadratic drag (Cd 0.47), Magnus lift that depends on spin ratio, buoyancy, added mass, slow spin decay |
+| Integration | Midpoint method, steps of 0.5 ms or shorter so nothing closes by more than about 4 mm per step (down to 1/1500 of a frame) |
+| Table | Tuned so a 30 cm drop rebounds 23 cm, as the ITTF rules ask; friction turns spin into kick and back |
+| Racket | Speed-dependent restitution, Coulomb friction and elastic grip, using the racket's velocity at the point of contact |
+| Collision | Continuous: the ball's path is swept in the racket's own frame against the faces, rim and handle |
+| Robot | Solves for a racket angle and swing, then hits through the same impact model |
+
+The mouse mode chooses the landing area for you, then plays the shot through the same impact model. In VR nothing is corrected unless "VR aim help" is on.
+
+Simplifications: drag is constant with speed, the rubber is an impulse model rather than a deforming sponge, and the racket's motion is interpolated between tracking frames.
+
+## Tests
+
+`tests/physics_test.py` checks the table rebound, the impact model, and thousands of random high-speed racket hits for pass-through. It needs Python Playwright and `npm install three@0.180.0` in this folder.

@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VR table tennis</title>
+<meta name="claude:search" content="A VR table tennis (ping pong) game that runs in the browser with WebXR, plus a mouse and touch mode. The player rallies against a robot in a sports hall with a red floor and a blue table, or practises against a ball machine. Ball flight, spin, bounce and rubber grip are simulated, and matches are scored to 11.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Unbounded:wght@600&display=swap">
+<style>
+:root{color-scheme:dark;--red:#a92f22;--deep:#0d2c38;--white:#fff}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--deep);color:var(--white);font:16px/1.5 Figtree,system-ui,sans-serif;overflow:hidden}
+canvas#c{position:fixed;left:0;top:0;display:block;touch-action:none}
+[hidden]{display:none!important}
+button,label{font:600 16px/1.2 Figtree,system-ui,sans-serif}
+button{min-height:48px;padding:0 24px;border:0;border-radius:24px;cursor:pointer;background:#fff;color:#5c140c}
+button.ghost{background:transparent;color:#fff;box-shadow:inset 0 0 0 2px #fff}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:3px solid #fff;outline-offset:3px}
+#menu{position:fixed;inset:auto 0 0 0;background:var(--red);padding:22px 0 24px;max-height:100%;overflow-y:auto}
+#menu>div{max-width:1240px;margin:auto;padding:0 20px;display:grid;gap:18px}
+h1{font:600 clamp(30px,5vw,46px)/1.05 Unbounded,system-ui,sans-serif;margin:0}
+.row{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:end}
+fieldset{border:0;margin:0;padding:0}
+legend{padding:0 0 6px;font-size:14px}
+.seg{display:flex;border-radius:22px;background:#0003;padding:3px}
+.seg label{position:relative;display:grid;place-items:center;min-height:44px;padding:0 15px;border-radius:20px;font-size:15px;cursor:pointer}
+.seg input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.seg label:has(:checked){background:#fff;color:#5c140c}
+.seg label:has(:focus-visible){outline:3px solid #fff;outline-offset:2px}
+#vrnote{margin:0;max-width:68ch;font-size:15px}
+#hud{position:fixed;inset:12px 12px auto;display:flex;justify-content:space-between;align-items:start;pointer-events:none}
+#hud button{pointer-events:auto;min-height:44px;background:#0d2c38;color:#fff}
+#hint{position:fixed;inset:auto 0 18px;text-align:center;pointer-events:none;padding:0 16px}
+#hint span{display:inline-block;background:#0d2c38e6;border-radius:18px;padding:8px 16px;font-weight:600}
+@media(min-width:800px){#menu{inset:0 auto 0 0;width:380px;display:grid;align-items:center;padding:28px 0}#menu>div{margin:0;padding:0 28px;gap:24px}#menu .row{gap:18px}}
+@media(max-width:600px){.seg label{padding:0 11px}.row{gap:12px 18px}#menu{padding:16px 0}#menu>div{gap:12px}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Table tennis hall with a robot opponent"></canvas>
+<div id="hud" hidden><button id="back">Menu</button></div>
+<div id="hint" role="status" hidden><span id="hinttext"></span></div>
+<main id="menu"><div>
+  <h1>VR table tennis</h1>
+  <form class="row" id="opts">
+    <fieldset><legend>Play</legend><div class="seg">
+      <label><input type="radio" name="mode" value="match" checked>Match to 11</label>
+      <label><input type="radio" name="mode" value="feed">Ball machine</label></div></fieldset>
+    <fieldset><legend>Robot</legend><div class="seg">
+      <label><input type="radio" name="level" value="0" checked>Easy</label>
+      <label><input type="radio" name="level" value="1">Medium</label>
+      <label><input type="radio" name="level" value="2">Hard</label></div></fieldset>
+    <fieldset><legend>Rubber</legend><div class="seg">
+      <label><input type="radio" name="rubber" value="allround" checked>All-round</label>
+      <label><input type="radio" name="rubber" value="spin">Spin</label>
+      <label><input type="radio" name="rubber" value="speed">Speed</label></div></fieldset>
+    <fieldset><legend>Racket hand</legend><div class="seg">
+      <label><input type="radio" name="hand" value="left">Left</label>
+      <label><input type="radio" name="hand" value="right" checked>Right</label></div></fieldset>
+    <fieldset id="aimset" hidden><legend>VR aim help</legend><div class="seg">
+      <label><input type="radio" name="help" value="0" checked>Off</label>
+      <label><input type="radio" name="help" value="1">Light</label></div></fieldset>
+  </form>
+  <div class="row"><button id="vr" hidden>Enter VR</button><button id="flat">Play with mouse or touch</button></div>
+  <p id="vrnote">Checking for a headset…</p>
+</div></main>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+const $=i=>document.getElementById(i), V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)), rnd=(a,b)=>a+Math.random()*(b-a);
+const gauss=()=>Math.sqrt(-2*Math.log(1-Math.random()))*Math.cos(6.2832*Math.random());
+
+/* ───────── Physics. SI units; x right, y up, z towards the player ───────── */
+const L=2.74, W=1.525, H=.76, NET=.1525, NETW=1.83/2;      // ITTF table and net
+const R=.02, M=.0027, G=9.81;                              // 40 mm, 2.7 g ball
+const RHO=1.204, VOL=4/3*Math.PI*R**3, MASS=M+.5*RHO*VOL;  // air at 20 °C; accelerating ball drags some air along
+const GB=G*(M-RHO*VOL)/MASS, AERO=.5*RHO*Math.PI*R*R/MASS, CD=.47;   // buoyancy lightens the ball by 1.5 %
+const MT=.4;           // hollow sphere: tangential impulse that stops slip = 0.4·m·v_slip
+const RUBBER={allround:{e:.80,mu:1.0,et:.2},spin:{e:.78,mu:1.6,et:.45},speed:{e:.90,mu:.8,et:.12}};
+
+const ballState=()=>({x:0,y:1,z:0,vx:0,vy:0,vz:0,wx:0,wy:0,wz:0,pz:0});
+// Drag plus Magnus lift; the lift coefficient depends on spin ratio rω/v. Midpoint (2nd order) integration
+const acc=[0,0,0];
+function air(b,vx,vy,vz){
+  const v=Math.hypot(vx,vy,vz)+1e-9, w=Math.hypot(b.wx,b.wy,b.wz), d=-AERO*CD*v;
+  acc[0]=d*vx; acc[1]=d*vy-GB; acc[2]=d*vz;
+  if(w>1){ const cl=1/(2.022+.981*v/(R*w)), k=AERO*cl*v/w;
+    acc[0]+=k*(b.wy*vz-b.wz*vy); acc[1]+=k*(b.wz*vx-b.wx*vz); acc[2]+=k*(b.wx*vy-b.wy*vx); }
+}
+function fly(b,h){
+  air(b,b.vx,b.vy,b.vz); const mx=b.vx+acc[0]*h/2, my=b.vy+acc[1]*h/2, mz=b.vz+acc[2]*h/2; air(b,mx,my,mz);
+  b.pz=b.z; b.x+=mx*h; b.y+=my*h; b.z+=mz*h; b.vx+=acc[0]*h; b.vy+=acc[1]*h; b.vz+=acc[2]*h;
+  const s=1-.12*h; b.wx*=s; b.wy*=s; b.wz*=s;
+}
+// Impulse against a surface moving at (ux,uy,uz): normal restitution, Coulomb friction, spin exchange
+function strike(b,nx,ny,nz,ux,uy,uz,e,mu,et){
+  const rx=b.vx-ux, ry=b.vy-uy, rz=b.vz-uz, vn=rx*nx+ry*ny+rz*nz;
+  if(vn>=0) return 0;
+  // velocity of the contact point: v + ω×(−R n)
+  const cx=rx-vn*nx-R*(b.wy*nz-b.wz*ny), cy=ry-vn*ny-R*(b.wz*nx-b.wx*nz), cz=rz-vn*nz-R*(b.wx*ny-b.wy*nx);
+  const slip=Math.hypot(cx,cy,cz), jn=-(1+e)*vn;
+  const jt=slip>1e-6?Math.min(mu*jn,MT*(1+et)*slip)/slip:0, tx=-jt*cx, ty=-jt*cy, tz=-jt*cz;
+  b.vx+=jn*nx+tx; b.vy+=jn*ny+ty; b.vz+=jn*nz+tz;
+  const k=-1.5/R;                                          // Δω = (−R n × J)/I, I = ⅔mR²
+  b.wx+=k*(ny*tz-nz*ty); b.wy+=k*(nz*tx-nx*tz); b.wz+=k*(nx*ty-ny*tx);
+  return -vn;
+}
+// Racket restitution: falls with impact speed; the ball (2.7 g) also nudges a hand-held racket (~150 g effective)
+const REC=1/(1+M/.15), batE=(r,vn)=>(1+clamp(r.e*(1-.015*vn),.45,.95))*REC-1;
+// Inverse impact: the racket angle and swing velocity that turn the incoming ball into velocity v and (as near as friction allows) spin w
+function swingFor(b,v,w,r){
+  const dv=V(v.x-b.vx,v.y-b.vy,v.z-b.vz), J=dv.length(), d=dv.clone().divideScalar(J), dw=V(w.x-b.wx,w.y-b.wy,w.z-b.wz);
+  dw.addScaledVector(d,-dw.dot(d)); const W=dw.length()+1e-9, a=dw.divideScalar(W);
+  const th=Math.min(Math.asin(Math.min(1,W*R/(1.5*J))),Math.atan(r.mu*.92)), n=d.clone().multiplyScalar(Math.cos(th)).addScaledVector(a.clone().cross(d),Math.sin(th));
+  const jn=J*Math.cos(th); let vn=jn/1.8; for(let i=0;i<6;i++) vn=jn/(1+batE(r,vn));
+  const u=V(b.vx,b.vy,b.vz).addScaledVector(n,vn);
+  const slip=dv.addScaledVector(n,-jn).multiplyScalar(-1/(MT*(1+r.et)));
+  u.sub(slip).addScaledVector(V(b.wx,b.wy,b.wz).cross(n),-R);
+  return {n,u,w:V(b.wx,b.wy,b.wz).addScaledVector(a,1.5/R*J*Math.sin(th))};
+}
+function swingHit(b,g,r){ const vn=-((b.vx-g.u.x)*g.n.x+(b.vy-g.u.y)*g.n.y+(b.vz-g.u.z)*g.n.z);
+  return strike(b,g.n.x,g.n.y,g.n.z,g.u.x,g.u.y,g.u.z,batE(r,vn),r.mu,r.et) }
+// Solve shot and racket together: spin the racket cannot give is dropped, then the aim is solved again
+function plan(b,w,r,solve){ let v; for(let i=0;i<3;i++){ v=solve(w); const g=swingFor(b,v,w,r); if(g.w.distanceTo(w)<4) break; w=g.w } return {v,w} }
+const TABLE=1,NETHIT=2,FLOOR=3,SIDE=4; let hitV=0;
+function step(b,h,noNet){
+  fly(b,h); let ev=0;
+  if(b.y<H+R && b.y>H-.05){                                // table top as a box, so edge balls work
+    const px=clamp(b.x,-W/2,W/2), pz=clamp(b.z,-L/2,L/2), py=clamp(b.y,H-.025,H);
+    let dx=b.x-px, dy=b.y-py, dz=b.z-pz, d=Math.hypot(dx,dy,dz);
+    if(d<R){
+      if(d<1e-6){dx=dz=0;dy=1;d=1;b.y=H}
+      const nx=dx/d, ny=dy/d, nz=dz/d, vn=-(b.vx*nx+b.vy*ny+b.vz*nz);
+      hitV=strike(b,nx,ny,nz,0,0,0,vn<.15?0:clamp(.947-.018*vn,.7,.93),.25,0);   // 30 cm drop → 23 cm
+      b.x=px+nx*R; b.y=py+ny*R; b.z=pz+nz*R;
+      if(hitV) ev=ny>.3?TABLE:SIDE;
+    }
+  }
+  if(!noNet && Math.abs(b.z)<.08 && b.y>H && Math.abs(b.x)<NETW+R){
+    const top=H+NET;
+    if(b.y<top-.004){                                      // soft mesh
+      if(Math.abs(b.z)<R||b.z*b.pz<0){ const s=b.pz>=0?1:-1; b.z=s*R;
+        const v=strike(b,0,0,s,0,0,0,.12,.4,0); if(v){hitV=v;ev=ev||NETHIT} }
+    }else if(b.y<top+R){                                   // tape
+      const dy=b.y-top, dz=b.z*b.pz<0?b.pz:b.z, d=Math.hypot(dy,dz)||1;
+      if(d<R){ const v=strike(b,0,dy/d,dz/d,0,0,0,.45,.3,0); b.y=top+dy/d*R; b.z=dz/d*R; if(v){hitV=v;ev=ev||NETHIT} }
+    }
+  }
+  if(b.y<R){ const v=strike(b,0,1,0,0,0,0,b.vy>-.2?0:.72,.4,0); b.y=R; if(v>.1){hitV=v;ev=FLOOR} }
+  return ev;
+}
+
+/* Shot solver: flies trial balls through the same physics until one lands on target */
+const tb=ballState();
+function trial(p,v,w,bounces){
+  Object.assign(tb,{x:p.x,y:p.y,z:p.z,vx:v.x,vy:v.y,vz:v.z,wx:w.x,wy:w.y,wz:w.z});
+  const o={netY:9,b1:0,ok:false,t:0}; let n=0;
+  for(let t=0;t<2.5;t+=.002){
+    const z0=tb.z; fly(tb,.002);
+    if(z0*tb.z<=0&&z0!==0) o.netY=tb.y;
+    if(tb.y<=H+R&&tb.vy<0){ n++;
+      if(n===bounces){ o.x=tb.x;o.z=tb.z;o.t=t;o.vy=tb.vy;o.vz=tb.vz;o.ok=true;return o }
+      o.b1=tb.z; tb.y=H+R; strike(tb,0,1,0,0,0,0,clamp(.947+.018*tb.vy,.7,.93),.25,0);
+    }
+    if(tb.y<0) break;
+  }
+  o.x=tb.x;o.z=tb.z;o.t=1;o.vy=-3;o.vz=tb.vz; return o;
+}
+function aim(p,w,tx,tz,speed){
+  const dir=Math.sign(tz-p.z); let v=V(), o;
+  for(let a=0;a<14;a++,speed*=.92){
+    const T=Math.abs(tz-p.z)/speed*1.15; v.set((tx-p.x)/T,(H-p.y)/T+4.9*T,dir*speed);
+    for(let i=0;i<7;i++){ o=trial(p,v,w,1);
+      if(o.ok&&Math.hypot(tx-o.x,tz-o.z)<.03) break;
+      v.x+=(tx-o.x)/o.t; v.y+=clamp((tz-o.z)*Math.min(-1,o.vy)/-(o.vz*o.t||dir),-1.2,1.2); }
+    if(o.ok&&Math.abs(o.z-tz)<.15&&o.netY>H+NET+R+.03) break;
+  }
+  return v;
+}
+function aimServe(p,w,tx,tz){
+  const dir=Math.sign(tz-p.z), s=-dir, v=V(); let best=null;
+  for(const vy of [-1.2,-.7,-.2,.3,-1.8,.8,1.3]){
+    v.set((tx-p.x)/.9,vy,dir*3.5); let o;
+    for(let i=0;i<9;i++){ o=trial(p,v,w,2); if(Math.abs(tz-o.z)<.03&&o.ok)break; v.x+=.8*(tx-o.x)/o.t; v.z=dir*clamp(Math.abs(v.z+.8*(tz-o.z)/o.t),1,14); }
+    if(o.ok&&Math.abs(o.z-tz)<.2&&o.b1*s>.12&&o.b1*s<L/2-.03&&o.netY>H+NET+R+.012) return v.clone();
+    best=best||v.clone();
+  }
+  return best;
+}
+
+/* ───────── Scene ───────── */
+const renderer=new THREE.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2)); renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFShadowMap;
+renderer.xr.enabled=true; renderer.xr.setReferenceSpaceType('local-floor');
+const scene=new THREE.Scene(); scene.background=new THREE.Color('#123a49');
+const camera=new THREE.PerspectiveCamera(50,1,.03,40), rig=new THREE.Group(); rig.add(camera); scene.add(rig);
+scene.add(new THREE.HemisphereLight('#fff6ea','#b0705c',2.3));
+const sun=new THREE.DirectionalLight('#fff4e2',2.1); sun.position.set(.5,5,.4); sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048); Object.assign(sun.shadow.camera,{left:-2.4,right:2.4,top:3.2,bottom:-3.2,near:.5,far:7}); sun.shadow.bias=-.0006; sun.shadow.radius=2; scene.add(sun);
+const mat=(color,o={})=>new THREE.MeshLambertMaterial({color,...o});
+function add(geo,m,x=0,y=0,z=0,par=scene,cast=false,recv=false){ const o=new THREE.Mesh(geo,m); o.position.set(x,y,z); o.castShadow=cast; o.receiveShadow=recv; par.add(o); return o }
+const box=(w,h,d)=>new THREE.BoxGeometry(w,h,d);
+function tex(w,h,draw){ const c=document.createElement('canvas'); c.width=w;c.height=h; draw(c.getContext('2d'),w,h); const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace; t.anisotropy=8; return t }
+
+// hall: red court, wood surround, panelled walls, high windows
+const wood=tex(512,512,(g)=>{ for(let i=0;i<16;i++)for(let j=0;j<3;j++){ g.fillStyle=`hsl(${28+Math.random()*5} 48% ${50+Math.random()*9}%)`; g.fillRect(i*32,((i*97)%170)+j*171-171,31,170); g.fillRect(i*32,((i*97)%170)+342,31,170)} });
+wood.wrapS=wood.wrapT=THREE.RepeatWrapping; wood.repeat.set(7,8);
+add(new THREE.PlaneGeometry(14,16),mat('#fff',{map:wood})).rotation.x=-Math.PI/2;
+const court=add(new THREE.PlaneGeometry(6.4,10.5),mat('#c43c2b'),0,.004,0,scene,false,true); court.rotation.x=-Math.PI/2;
+for(const [w,d,x,z] of [[6.4,.05,0,5.22],[6.4,.05,0,-5.22],[.05,10.5,3.18,0],[.05,10.5,-3.18,0]]) add(box(w,.002,d),mat('#fff'),x,.006,z);
+const barrier=mat('#0f5a63');
+for(let i=-2;i<=2;i++) for(const s of [-1,1]) add(box(1.36,.7,.05),barrier,i*1.4,.36,s*5.5);
+for(let i=-3;i<=3;i++) for(const s of [-1,1]) add(box(.05,.7,1.42),barrier,s*3.5,.36,i*1.5);
+const wall=mat('#1b5265'), low=mat('#c98d55',{map:wood}), glass=new THREE.MeshBasicMaterial({color:'#cfeaf2'}), trim=mat('#f4efe6');
+for(const [w,x,z,ry] of [[14,0,-8,0],[14,0,8,Math.PI],[16,-7,0,Math.PI/2],[16,7,0,-Math.PI/2]]){
+  const g=new THREE.Group(); g.position.set(x,0,z); g.rotation.y=ry; scene.add(g);
+  add(new THREE.PlaneGeometry(w,6),wall,0,3,0,g); add(box(w,1.2,.06),low,0,.6,.03,g); add(box(w,.06,.1),trim,0,1.22,.05,g);
+  if(z===0) for(let i=-2;i<=2;i++){ add(box(2.2,1.3,.05),trim,i*2.9,4.3,.02,g); for(const q of [-1,0,1]) add(box(.64,1.14,.02),glass,i*2.9+q*.7,4.3,.05,g) }
+  else for(let i=0;i<9;i++) for(const s of [-1,1]) add(box(1.5,.045,.045),trim,s*5.2,.35+i*.27,.16,g);   // wall bars
+}
+add(new THREE.PlaneGeometry(14,16),mat('#e9e2d4'),0,6,0).rotation.x=Math.PI/2;
+for(let i=-2;i<=2;i++){ add(box(14,.3,.18),mat('#c98d55'),0,5.8,i*3.2); for(const s of [-1,1]) add(box(1.7,.05,.3),new THREE.MeshBasicMaterial({color:'#fffbe9'}),s*2.2,5.6,i*3.2+.8) }
+
+// table
+const top=tex(610,1096,(g,w,h)=>{ g.fillStyle='#1c56a6';g.fillRect(0,0,w,h);g.strokeStyle='#fff';g.lineWidth=16;g.strokeRect(0,0,w,h);g.fillRect(0,0,0,0);g.fillStyle='#fff';g.fillRect(w/2-1,0,2,h) });
+const blue=mat('#16447f'), steel=mat('#2a3338');
+const tt=new THREE.Mesh(box(W,.025,L),[blue,blue,mat('#fff',{map:top}),blue,blue,blue]); tt.position.y=H-.0125; tt.castShadow=tt.receiveShadow=true; scene.add(tt);
+for(const s of [-1,1]){ add(box(W-.12,.05,.03),steel,0,H-.05,s*(L/2-.1)); add(box(W-.3,.04,.04),steel,0,.12,s*.75);
+  for(const q of [-1,1]){ add(box(.045,H-.03,.045),steel,q*.6,(H-.03)/2,s*.75,scene,true); add(box(.03,.05,L/2-.15),steel,q*.68,H-.05,s*L/4) } }
+const mesh=tex(1024,96,(g,w,h)=>{ g.strokeStyle='#e8eef0';g.lineWidth=1.3; for(let i=0;i<=w;i+=8){g.beginPath();g.moveTo(i,0);g.lineTo(i,h);g.stroke()} for(let i=0;i<=h;i+=8){g.beginPath();g.moveTo(0,i);g.lineTo(w,i);g.stroke()} });
+add(new THREE.PlaneGeometry(NETW*2,NET),new THREE.MeshBasicMaterial({map:mesh,transparent:true,side:THREE.DoubleSide,opacity:.75,depthWrite:false}),0,H+NET/2,0);
+add(box(NETW*2,.014,.006),mat('#fff'),0,H+NET-.007,0,scene,true);
+for(const s of [-1,1]) add(new THREE.CylinderGeometry(.01,.01,NET+.03),steel,s*NETW,H+NET/2,0);
+
+// ball: printed bands make the spin visible
+const ballTex=tex(256,128,(g,w,h)=>{ g.fillStyle='#fff';g.fillRect(0,0,w,h);g.fillStyle='#ff6a2b';g.fillRect(0,h/2-7,w,14);g.fillRect(40,0,12,h);g.fillRect(168,0,12,h) });
+const ballMesh=add(new THREE.SphereGeometry(R,24,16),mat('#fff',{map:ballTex,emissive:'#555'}),0,1,0,scene,true);
+const TR=12, trail=[...Array(TR)].map((_,i)=>{ const m=add(new THREE.SphereGeometry(R*(1-i/TR)*.8,8,6),new THREE.MeshBasicMaterial({color:'#fff',transparent:true,opacity:.3*(1-i/TR),depthWrite:false})); m.visible=false; return m });
+
+// rackets: blade in local xy, face normal z, handle along −y, origin at blade centre
+const RX=.076, RY=.08, RT=.0075;
+function racket(){
+  const g=new THREE.Group(), disc=(r,t)=>new THREE.CylinderGeometry(r,r,t,40).rotateX(Math.PI/2);
+  const a=add(disc(1,.006),mat('#c99a62'),0,0,0,g,true); a.scale.set(RX,RY,1);
+  for(const [s,c] of [[1,'#d32b22'],[-1,'#17191b']]) add(disc(1,.0042),mat(c),0,.003,s*.0052,g,true).scale.set(RX-.001,RY-.003,1);
+  add(box(.028,.1,.022),mat('#b9793f'),0,-.122,0,g,true); add(box(.034,.03,.026),mat('#5c140c'),0,-.165,0,g); add(box(.042,.026,.018),mat('#c99a62'),0,-.075,0,g);
+  scene.add(g); return g;
+}
+const rk=[racket(),racket()];
+
+// robots
+function robot(color){
+  const g=new THREE.Group(); scene.add(g); const m=mat(color), w=mat('#f4efe6'), d=mat('#10262e');
+  add(new THREE.CapsuleGeometry(.19,.34,6,20),m,0,1.12,0,g,true); add(new THREE.CylinderGeometry(.05,.07,.12,16),d,0,1.5,0,g);
+  add(new THREE.CylinderGeometry(.1,.16,.2,20),d,0,.76,0,g); add(new THREE.CylinderGeometry(.27,.32,.16,28),w,0,.13,0,g,true); add(new THREE.CylinderGeometry(.045,.045,.5,14),d,0,.42,0,g);
+  const head=new THREE.Group(); head.position.y=1.68; g.add(head);
+  add(new THREE.CapsuleGeometry(.13,.13,6,20).rotateZ(Math.PI/2),w,0,0,0,head,true); add(new THREE.CapsuleGeometry(.09,.13,6,18).rotateZ(Math.PI/2),d,0,0,.06,head);
+  const eyes=[-1,1].map(s=>add(new THREE.SphereGeometry(.024,14,10),new THREE.MeshBasicMaterial({color:'#8ff3e2'}),s*.06,0,.14,head));
+  add(new THREE.CylinderGeometry(.006,.006,.12),d,0,.18,0,head); add(new THREE.SphereGeometry(.022,12,10),m,0,.25,0,head);
+  const arm=[0,1].map(i=>add(new THREE.CylinderGeometry(.03,.035,1,12),i?w:m,0,0,0,scene,true)), elbow=add(new THREE.SphereGeometry(.042,14,10),d), hand=add(new THREE.SphereGeometry(.045,14,10),d);
+  return {g,head,eyes,parts:[g,...arm,elbow,hand],arm,elbow,hand,show(v){this.parts.forEach(p=>p.visible=v)}};
+}
+const bots=[robot('#f0a12b'),robot('#e9583f')];
+const UP=V(0,1,0), q1=new THREE.Quaternion(), va=V(), vb=V(), vc=V(), m4=new THREE.Matrix4();
+function rod(o,a,b){ o.position.copy(a).add(b).multiplyScalar(.5); va.copy(b).sub(a); o.scale.y=va.length(); o.quaternion.setFromUnitVectors(UP,va.normalize()) }
+
+// scoreboard on the far wall
+const bc=document.createElement('canvas'); bc.width=1024; bc.height=512; const bt=new THREE.CanvasTexture(bc); bt.colorSpace=THREE.SRGBColorSpace; bt.anisotropy=8;
+add(box(3.3,1.7,.08),trim,0,2.95,-7.9); add(new THREE.PlaneGeometry(3.16,1.58),new THREE.MeshBasicMaterial({map:bt}),0,2.95,-7.85);
+let message='', shot='';
+function board(){
+  const g=bc.getContext('2d'), f=(s,t='Unbounded')=>g.font=`600 ${s}px ${t},system-ui,sans-serif`;
+  g.fillStyle='#0d2c38'; g.fillRect(0,0,1024,512); g.textAlign='center'; g.fillStyle='#fff';
+  if(S.mode==='feed'){ f(34,'Figtree'); g.fillText('Balls returned',512,70); f(170); g.fillText(`${S.good}/${S.fed}`,512,250) }
+  else { f(38,'Figtree'); g.fillText(S.mode==='attract'?'Orange':'You',262,70); g.fillText('Robot',762,70); f(190); g.fillText(S.score[0],262,260); g.fillText(S.score[1],762,260);
+    g.fillStyle='#ff7a55'; g.beginPath(); g.arc(S.server?762:262,300,12,0,7); g.fill(); f(30,'Figtree'); g.fillStyle='#fff'; g.fillText(`Games ${S.games[0]}–${S.games[1]}`,512,190) }
+  g.fillStyle='#c43c2b'; g.fillRect(0,340,1024,172); g.fillStyle='#fff'; f(44,'Figtree'); g.fillText(message,512,405,980); f(34,'Figtree'); g.fillText(shot,512,468,980);
+  bt.needsUpdate=true;
+}
+
+/* ───────── Sound, positioned in the hall ───────── */
+let ac,noise;
+function audio(){ if(ac){ac.resume();return} try{ ac=new AudioContext(); noise=ac.createBuffer(1,ac.sampleRate*.1,ac.sampleRate); const d=noise.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=(Math.random()*2-1)*Math.exp(-i/d.length*14) }catch{} }
+function pock(kind,v,b){
+  if(!ac||S.mode==='attract') return; const t=ac.currentTime, [f,dec,n]={table:[1150,.035,.5],bat:[720,.05,.9],net:[210,.07,.3],floor:[480,.05,.3]}[kind];
+  const p=ac.createPanner(); p.panningModel='HRTF'; p.refDistance=1.5; p.positionX.value=b.x;p.positionY.value=b.y;p.positionZ.value=b.z; p.connect(ac.destination);
+  const g=ac.createGain(), a=clamp(v/7,.04,1); g.gain.setValueAtTime(a,t); g.gain.exponentialRampToValueAtTime(.0005,t+dec*3); g.connect(p);
+  const o=ac.createOscillator(); o.type='triangle'; o.frequency.setValueAtTime(f*rnd(.97,1.03),t); o.frequency.exponentialRampToValueAtTime(f*.8,t+dec); o.connect(g); o.start(t); o.stop(t+dec*3);
+  const s=ac.createBufferSource(), ng=ac.createGain(), bp=ac.createBiquadFilter(); s.buffer=noise; bp.type='bandpass'; bp.frequency.value=f*2.2; ng.gain.value=a*n; s.connect(bp).connect(ng).connect(p); s.start(t);
+}
+
+/* ───────── Match state and umpire. Side 0 = player (+z), side 1 = robot (−z) ───────── */
+const opt={mode:'match',level:0,rubber:'allround',hand:'right',help:0,tilt:0};
+try{ Object.assign(opt,JSON.parse(localStorage.getItem('tt-opts')||'{}')) }catch{}
+const save=()=>{ try{localStorage.setItem('tt-opts',JSON.stringify(opt))}catch{} };
+const S={mode:'attract',st:'ready',score:[0,0],games:[0,0],first:0,server:0,last:-1,landed:false,serve:false,own:false,net:false,wait:.8,good:0,fed:0};
+const b=ballState(); let T=0, lastHit=0, lastEv=0;
+const LEVEL=[{v:[3.6,4.8],w:[20,110],err:.07,move:2.6,react:.28},{v:[4.8,6.8],w:[60,220],err:.048,move:4,react:.2},{v:[6.2,9.5],w:[120,360],err:.029,move:6,react:.13}];
+const lvl=()=>LEVEL[S.mode==='attract'?1:opt.level], sgn=i=>i?-1:1, isAI=i=>i===1||S.mode==='attract';
+const say=m=>{ message=m; board(); $('hinttext').textContent=m };
+const who=i=>S.mode==='attract'?(i?'Robot':'Orange'):(i?'Robot':'You');
+
+function begin(mode){ Object.assign(S,{mode,score:[0,0],games:[0,0],first:0,good:0,fed:0}); shot=''; newPoint() }
+function newPoint(){
+  const [p,q]=S.score, n=p+q; S.server=(S.first+(p>9&&q>9?n:Math.floor(n/2)))%2;
+  Object.assign(S,{st:'ready',last:-1,landed:false,serve:true,own:false,net:false,wait:isAI(S.server)?1:0});
+  for(const a of ai) a.plan=null, a.swing=null;
+  if(S.mode==='feed'){ S.server=1; S.wait=.8; say('Return the ball onto the far side') }
+  else say(S.server===0&&S.mode==='match'?(xr()?'Your serve. Squeeze the trigger, toss, let go':'Your serve. Click or tap to toss'):`${who(S.server)} to serve`);
+}
+function point(i,why){
+  if(S.st!=='rally') return; S.st='over'; S.wait=1.5;
+  if(S.mode==='feed'){ say(i===0?'On the table':why); board(); return }
+  S.score[i]++; const [p,q]=S.score;
+  if(Math.max(p,q)>10&&Math.abs(p-q)>1){ S.games[i]++; S.wait=5; S.st='won'; say(`${who(i)} ${who(i)==='You'?'win':'wins'} the game ${Math.max(p,q)}–${Math.min(p,q)}`) }
+  else say(`${why}. Point to ${who(i).toLowerCase()}`);
+}
+function onBat(i,v){
+  const again=S.last===i&&T-lastHit<.25; lastHit=lastEv=T; if(S.st==='over'||S.st==='won'||again) return true;
+  if(S.st==='toss'){ S.st='rally'; S.last=i; S.own=false }
+  else if(S.st==='rally'){
+    if(S.last===i){ point(1-i,'Hit twice'); return true }
+    if(!S.landed){ const over=Math.abs(b.z)<L/2&&Math.abs(b.x)<W/2; point(over?1-i:i,over?'Hit before the bounce':'Out'); return true }
+    S.last=i; S.landed=false; S.serve=false;
+  }
+  S.net=false; const o=ai[1-i]; o.plan=null; o.thinkAt=T+lvl().react; return true;
+}
+function event(e){
+  lastEv=T; pock({[TABLE]:'table',[NETHIT]:'net',[FLOOR]:'floor',[SIDE]:'table'}[e],hitV,b);
+  if(S.st==='toss'){ if(e!==NETHIT){ S.st='ready'; S.wait=.6; S.mode==='match'&&S.server===0&&say('Missed the toss. Try again') } return }
+  if(S.st!=='rally') return; const l=S.last, o=1-l;
+  if(e===NETHIT){ S.net=true; const a=ai[o]; if(isAI(o)){a.plan=null;a.thinkAt=T+lvl().react*.6} mousePlan=null; return }
+  if(e===TABLE){ const side=b.z>0?0:1;
+    if(S.serve&&!S.own){ side===l?S.own=true:point(o,'Serve must bounce on your own side first'); return }
+    if(side===l) return point(o,S.net?'Into the net':S.serve?'Serve fault':'Bounced on own side');
+    if(S.landed) return point(l,'Two bounces');
+    if(S.serve&&S.net){ S.st='over'; S.wait=1.2; say('Let. Serve again'); return }
+    S.landed=true; if(S.mode==='feed'&&l===0){ S.good++; point(0,'') } return }
+  S.landed?point(l,'Not returned'):point(o,S.net?'Into the net':S.serve&&!S.own?'Serve fault':'Out');
+}
+
+/* ───────── Robot player ───────── */
+class AI{
+  constructor(i){ this.i=i; this.s=sgn(i); this.home=V(this.s*.25,1,this.s*(L/2+.35)); this.p=this.home.clone(); this.n=V(0,0,-this.s); this.plan=null; this.thinkAt=1e9; this.body=V(0,0,this.s*(L/2+.8)); this.swing=null }
+  think(){ this.thinkAt=1e9; this.plan=intercept(this.i,this.p,lvl().move) }
+  goal(){
+    if(this.plan){ const k=clamp((this.plan.t-T)/.28,0,1), d=this.plan.p.clone(); d.z+=this.s*.28*k; d.y-=.12*k; return d }
+    if(this.swing&&T<this.swing.t) return this.swing.p;
+    if(S.server===this.i&&(S.st==='toss'||S.st==='ready')) return this.servePos().add(V(0,-.02,this.s*.16));
+    return this.home;
+  }
+  servePos(){ return V(this.s*.3,H+.24,this.s*(L/2+.14)) }
+  move(dt){ const d=this.goal().clone().sub(this.p), l=d.length(), m=(this.plan||this.swing?lvl().move:2.2)*dt; this.p.addScaledVector(d,l>m?m/l:1);
+    this.n.lerp(va.set(0,.05,-this.s),Math.min(1,dt*5)).normalize() }
+  hit(v,w){                                                // swing a real racket through the ball
+    const g=swingFor(b,v,w,RUBBER.allround), hv=swingHit(b,g,RUBBER.allround);
+    this.n.copy(g.n); this.plan=null; this.swing={t:T+.22,p:this.p.clone().add(g.u.clone().clampLength(1,8).multiplyScalar(.05))};
+    pock('bat',hv,b); onBat(this.i); mousePlan=null; if(this.i===1) mouseThink=T+.02;
+  }
+  return(){                                                // choose a shot, solve it, add human error
+    const c=lvl(), inSpin=Math.hypot(b.wx,b.wy,b.wz), r=Math.random(), ws=rnd(...c.w), lowBall=b.y<H+.1;
+    const back=lowBall?r<.5:r<.2, w=V(this.s*-1*(back?-.7:1)*ws,rnd(-.3,.3)*ws,0);
+    const sp=rnd(...c.v)*(back?.75:1)*(b.y>H+.4?1.3:1), tx=rnd(-.55,.55), tz=-this.s*rnd(.6,1.05);
+    const g=plan(b,w,RUBBER.allround,q=>aim(b,q,tx,tz,sp)), v=g.v, e=c.err*(1+inSpin/260), l=v.length();
+    v.x+=gauss()*e*l; v.y+=gauss()*e*l*.8; v.z*=1+gauss()*e*1.2; this.hit(v,g.w);
+  }
+  serve(){ const c=lvl(), ws=rnd(...c.w), w=V(-this.s*(Math.random()<.5?-.6:.7)*ws,rnd(-.6,.6)*ws,0), tx=rnd(-.5,.5), tz=-this.s*rnd(.5,1.1);
+    const g=plan(b,w,RUBBER.allround,q=>aimServe(b,q,tx,tz)); this.hit(g.v,g.w) }
+  tick(){                                                  // every physics substep
+    if(T>=this.thinkAt) this.think();
+    if(this.plan&&T>=this.plan.t){ const near=this.p.distanceTo(va.set(b.x,b.y,b.z))<.13; if(near&&S.st==='rally') this.return(); else this.plan=null }
+  }
+}
+// Fly the ball ahead and pick the best reachable contact point after it bounces on side i
+const fb=ballState();
+function intercept(i,from,speed){
+  Object.assign(fb,b); let landed=S.landed&&S.last!==i, best=null, cost=1e9; const s=sgn(i);
+  for(let k=1;k<2400;k++){
+    const e=step(fb,.001); if(e===TABLE&&fb.z*s>0){ if(landed) break; landed=true } else if(e===FLOOR||e===SIDE) break;
+    if(landed&&k%8===0&&fb.y>H+.05){ const t=k/1000, need=from?Math.hypot(fb.x-from.x,fb.y-from.y,fb.z-from.z)/speed:0;
+      const c=Math.abs(fb.z*s-(L/2+.22))+Math.abs(fb.y-1.02)*.8+(need>t?10+need-t:0);
+      if(c<cost){ cost=c; best={t:T+t,p:V(fb.x,fb.y,fb.z)} } }
+  }
+  return best;
+}
+const ai=[new AI(0),new AI(1)];
+
+/* ───────── The player's racket ───────── */
+const pl={p:V(.2,1,L/2+.2),q:new THREE.Quaternion(),p0:V(),q0:new THREE.Quaternion(),v:V(),w:V(),on:false,has:false};
+const xr=()=>renderer.xr.isPresenting;
+const WOOD={e:.6,mu:.35,et:0}; pl.rel=V();
+const pi=V(), qi=new THREE.Quaternion(), rel=V(), n=V(), arm=V(), vel=V(), dq=new THREE.Quaternion();
+function trackRacket(p,q,dt){
+  if(pl.on&&pl.p.distanceTo(p)>.7) pl.on=false;            // tracking jump, not a swing
+                               // velocity from tracked pose, lightly filtered
+  if(!pl.on){ pl.p.copy(p); pl.q.copy(q); pl.v.set(0,0,0); pl.w.set(0,0,0); pl.on=true; pl.has=false }
+  pl.p0.copy(pl.p); pl.q0.copy(pl.q); pl.p.copy(p); pl.q.copy(q);
+  va.copy(pl.p).sub(pl.p0).divideScalar(dt); pl.v.lerp(va,.65);
+  dq.copy(pl.q0).invert().premultiply(pl.q); if(dq.w<0) dq.set(-dq.x,-dq.y,-dq.z,-dq.w);
+  const a=2*Math.acos(clamp(dq.w,-1,1)), s=Math.sin(a/2); va.set(dq.x,dq.y,dq.z).multiplyScalar(s>1e-5?a/s/dt:0); pl.w.lerp(va,.65);
+}
+/* Continuous collision. The ball's path since the last substep is taken in the racket's own moving frame, so a fast
+   swing and a fast ball are the same thing: a segment tested against the blade faces, its rim and the handle. */
+const relP=V(), ln=V(), cp=V(), GAP=R+RT;
+function blade(p,s){                                         // nearest point of rim/handle; sets ln, cp; true if touching
+  const k=Math.hypot(p.x/RX,p.y/RY);
+  cp.set(k>1?p.x/k:p.x,k>1?p.y/k:p.y,clamp(p.z,-RT,RT));
+  if(k<=1&&p.z*s<RT){ cp.z=s*RT; ln.set(0,0,s); return true }   // centre inside the blade: always back out the side it came from
+  ln.copy(p).sub(cp); if(ln.lengthSq()<R*R&&ln.lengthSq()>1e-12) return true;
+  cp.set(clamp(p.x,-.014,.014),clamp(p.y,-.175,-.07),clamp(p.z,-.011,.011)); ln.copy(p).sub(cp); return ln.lengthSq()<R*R&&ln.lengthSq()>1e-12;
+}
+function vrContact(f){                                     // f = fraction of this frame
+  pi.lerpVectors(pl.p0,pl.p,f); qi.slerpQuaternions(pl.q0,pl.q,f);
+  rel.set(b.x,b.y,b.z).sub(pi).applyQuaternion(q1.copy(qi).invert());
+  const had=pl.has; relP.copy(pl.rel); pl.rel.copy(rel); pl.has=true; if(!had) return;
+  const s=relP.z>=0?1:-1; let hit=false, face=false;
+  if(relP.z*s>=GAP-1e-6&&rel.z*s<GAP){                     // crossed the face plane: where exactly?
+    const u=(relP.z*s-GAP)/((relP.z-rel.z)*s), x=relP.x+(rel.x-relP.x)*u, y=relP.y+(rel.y-relP.y)*u;
+    if((x/RX)**2+(y/RY)**2<=1){ hit=face=true; rel.set(x,y,s*GAP); ln.set(0,0,s); cp.set(x,y,s*RT) }
+  }
+  if(!hit){ const k=Math.max(1,Math.ceil(va.copy(rel).sub(relP).length()/.003)); vb.copy(rel);
+    for(let i=1;i<=k&&!hit;i++){ rel.lerpVectors(relP,vb,i/k); if(blade(rel,s)){ hit=true; ln.normalize(); if(Math.abs(ln.z)>.999) face=true; rel.copy(cp).addScaledVector(ln,R) } }
+    if(!hit) return; }
+  pl.rel.copy(rel); n.copy(ln).applyQuaternion(qi); arm.copy(cp).applyQuaternion(qi); vel.copy(pl.w).cross(arm).add(pl.v);
+  const vn=-((b.vx-vel.x)*n.x+(b.vy-vel.y)*n.y+(b.vz-vel.z)*n.z), r=face?RUBBER[opt.rubber]:WOOD;
+  const v=strike(b,n.x,n.y,n.z,vel.x,vel.y,vel.z,batE(r,Math.max(0,vn)),r.mu,r.et);
+  rel.applyQuaternion(qi).add(pi); b.x=rel.x;b.y=rel.y;b.z=rel.z;
+  if(v>.15){ if(T-lastHit>.05){ pock('bat',v,b); buzz(v) }
+    if(opt.help&&S.st==='rally'&&b.vz<-1.5) help(); onBat(0); tell() }
+}
+function help(){ const w=V(b.wx,b.wy,b.wz), o=trial(b,V(b.vx,b.vy,b.vz),w,1), g=aim(b,w,clamp(o.x,-.6,.6),clamp(o.z,-1.2,-.5),-b.vz); b.vx+=(g.x-b.vx)*.6; b.vy+=(g.y-b.vy)*.6; b.vz+=(g.z-b.vz)*.6 }
+function tell(){
+  const w=Math.hypot(b.wx,b.wy,b.wz), k=Math.abs(b.wy)>.7*w?'sidespin':b.wx<0?'topspin':'backspin';
+  shot=`${Math.round(Math.hypot(b.vx,b.vy,b.vz)*3.6)} km/h, ${w<25?'flat':`${Math.round(w*9.55/50)*50} rpm ${k}`}`; board();
+}
+
+/* Mouse and touch: you place the racket and swing; depth and landing are helped */
+const ptr={x:0,y:0,down:false}; let wantToss=false; const ray=new THREE.Raycaster(), sw=V(), mp=V(.2,1,L/2+.2); let mousePlan=null, mouseThink=1e9;
+$('c').addEventListener('pointermove',e=>{ ptr.x=e.clientX/innerWidth*2-1; ptr.y=1-e.clientY/innerHeight*2 });
+$('c').addEventListener('pointerdown',e=>{ ptr.x=e.clientX/innerWidth*2-1; ptr.y=1-e.clientY/innerHeight*2; ptr.down=true; audio(); if(S.mode==='match'&&S.server===0&&S.st==='ready'&&!xr()) wantToss=true });
+addEventListener('pointerup',()=>ptr.down=false); addEventListener('pointercancel',()=>ptr.down=false);
+function toss(at,v){ b.x=at.x;b.y=at.y;b.z=at.z; b.vx=v.x;b.vy=v.y;b.vz=v.z; b.wx=b.wy=b.wz=0; S.st='toss'; lastEv=T; pl.has=false }
+function mouseMove(dt){
+  if(T>=mouseThink){ mouseThink=1e9; mousePlan=intercept(0,null,1) }
+  const z=mousePlan&&S.last===1&&S.st==='rally'?clamp(mousePlan.p.z,.45,L/2+.6):L/2+.2;
+  mp.z+=(z-mp.z)*Math.min(1,dt*9); ray.setFromCamera(ptr,camera);
+  const d=ray.ray.direction, o=ray.ray.origin, k=(mp.z-o.z)/d.z, x=clamp(o.x+d.x*k,-1.35,1.35), y=clamp(o.y+d.y*k,H+.02,1.75);
+  sw.lerp(va.set((x-mp.x)/dt,(y-mp.y)/dt,0),1-Math.exp(-dt/.05)); mp.x=x; mp.y=y;
+  const zx=V(clamp(-sw.x*.06,-.4,.4)-x*.15,clamp(-sw.y*.12,-.6,.45),-1).normalize(), yx=V(opt.hand==='left'?.5:-.5,1,0); yx.addScaledVector(zx,-yx.dot(zx)).normalize();
+  q1.setFromRotationMatrix(m4.makeBasis(va.copy(yx).cross(zx),yx,zx)); pl.q.slerp(q1,Math.min(1,dt*18)); pl.p.copy(mp);
+}
+function mouseHit(serve){
+  const w=V(clamp(-sw.y*70,-330,260)-(serve?0:25),clamp(sw.x*30,-120,120),0), tx=clamp(sw.x*.22-b.x*.2,-.66,.66), deep=clamp(.8+sw.length()*.08,.6,1.22);
+  const sp=clamp(4.6+sw.length()*.6+(ptr.down?2.5:0),4,11), rub=RUBBER[opt.rubber];
+  const g=plan(b,w,rub,q=>serve?aimServe(b,q,tx,-deep):aim(b,q,tx,-deep,sp)), v=g.v;
+  const e=.008+Math.max(0,sw.length()-5)*.006; v.x+=gauss()*e*6; v.y+=gauss()*e*5; v.z*=1+gauss()*e;
+  pock('bat',swingHit(b,swingFor(b,v,g.w,rub),rub),b); onBat(0); tell();
+}
+function mouseContact(){
+  if(S.server===0&&S.st==='toss'){ if(b.vy<-.8&&b.y<Math.max(mp.y,H+.12)+.06&&Math.abs(b.x-mp.x)<.25) mouseHit(true); return }
+  if(S.st==='rally'&&S.last===1&&S.landed&&b.vz>0&&b.pz<mp.z&&b.z>=mp.z&&Math.hypot(b.x-mp.x,b.y-mp.y)<.15) mouseHit(false);
+}
+
+/* ───────── VR controllers ───────── */
+const hands={}, OFF=.125; // blade centre ahead of the grip
+for(let i=0;i<2;i++){ const g=renderer.xr.getControllerGrip(i); rig.add(g);
+  g.addEventListener('connected',e=>{ const s=e.data; if(!s.gamepad||s.handedness==='none') return; hands[s.handedness]={g,src:s,v:V(),last:null,was:[]}; pl.on=false });
+  g.addEventListener('disconnected',()=>{ for(const h in hands) if(hands[h].g===g) delete hands[h] }) }
+function buzz(v){ const gp=hands[opt.hand]?.src.gamepad, a=clamp(v/9,.15,1); try{ (gp?.hapticActuators?.[0]?.pulse?.(a,18+a*22)||gp?.vibrationActuator?.playEffect?.('dual-rumble',{duration:18+a*22,strongMagnitude:a,weakMagnitude:a}))?.catch?.(()=>{}) }catch{} }
+const palm=V(.042,.05,.042), toGrip=new THREE.Matrix4().makeBasis(V(0,1,0),V(0,0,-1),V(-1,0,0)), qGrip=new THREE.Quaternion().setFromRotationMatrix(toGrip), qt=new THREE.Quaternion(), XA=V(1,0,0);
+const cursor=add(new THREE.SphereGeometry(.03,14,10),mat('#e8b48f'));
+function vrInput(dt){
+  rig.updateMatrixWorld(true); const off=opt.hand==='right'?'left':'right', R1=hands[opt.hand], O=hands[off];
+  const edge=(h,i)=>{ const p=!!h.src.gamepad.buttons[i]?.pressed, w=h.was[i]; h.was[i]=p; return p&&!w?1:!p&&w?-1:0 };
+  if(R1){
+    const p=V(), q=new THREE.Quaternion(); R1.g.matrixWorld.decompose(p,q,va);
+    const ax=R1.src.gamepad.axes, y=ax[3]||0; if(Math.abs(y)>.35){ opt.tilt=clamp(opt.tilt+y*dt*.8,-1.2,1.2); R1.dirty=true } else if(R1.dirty){ R1.dirty=false; save() }
+    q.multiply(qt.setFromAxisAngle(XA,opt.tilt)); p.add(va.set(0,0,-OFF).applyQuaternion(q)); trackRacket(p,q.multiply(qGrip),dt);
+    if(edge(R1,0)===1){ audio(); if(S.mode==='match'&&S.server===0&&S.st==='ready'&&!O){ camera.getWorldPosition(va); toss(V(pl.p.x,Math.max(1,pl.p.y),pl.p.z-.18),V(0,2.6,0)) } }
+    if(edge(R1,4)===1){ opt.level=(opt.level+1)%3; save(); sync(); say(`Robot: ${['easy','medium','hard'][opt.level]}`) }
+    if(edge(R1,5)===1){ opt.hand=off; pl.on=false; save(); sync(); say(`Racket in your ${off} hand`) }
+  } else pl.on=false;
+  cursor.visible=!!O;
+  if(O){
+    const p=V(); O.g.getWorldPosition(p); cursor.position.copy(p); if(O.last) O.v.lerp(va.copy(p).sub(O.last).divideScalar(dt),.5); O.last=p;
+    const ax=O.src.gamepad.axes; if(Math.hypot(ax[2]||0,ax[3]||0)>.25){ rig.position.x=clamp(rig.position.x+ax[2]*dt*1.2,-1.5,1.5); rig.position.z=clamp(rig.position.z+ax[3]*dt*1.2,L/2,L/2+2) }
+    const e=edge(O,0);
+    if(S.mode==='match'&&S.server===0&&S.st==='ready'){ p.y+=palm.y; b.x=p.x;b.y=p.y;b.z=p.z; if(e===-1) toss(p,O.v) }
+  }
+}
+
+/* ───────── Frame loop ───────── */
+let last=0, orbit=0;
+function frame(now){
+  const dt=clamp((now-last)/1000,.001,.1); last=now; tickGame(dt); draw(dt); renderer.render(scene,camera);
+}
+function tickGame(dt){
+  const vr=xr(), play=S.mode!=='attract';
+  if(vr&&play) vrInput(dt); else if(play) mouseMove(dt);
+  S.wait-=dt;
+  if(S.st==='ready'){
+    b.vx=b.vy=b.vz=b.wx=b.wy=b.wz=0; const a=ai[S.server];
+    if(S.mode==='feed'){ const q=V(-.2,H+.32,-L/2-.12); Object.assign(b,{x:q.x,y:q.y,z:q.z}); if(S.wait<0){ S.fed++; board(); const c=lvl(), ws=rnd(...c.w); S.st='rally'; S.serve=false; S.last=0; S.landed=true;
+        const w=V((Math.random()<.25?-.6:1)*ws,rnd(-.2,.2)*ws,0); const tx=rnd(-.5,.5), tz=rnd(.75,1.15), sp=rnd(...c.v), g=plan(b,w,RUBBER.spin,q=>aim(b,q,tx,tz,sp)); ai[1].p.set(b.x,b.y,b.z); ai[1].hit(g.v,g.w); ai[0].thinkAt=1e9 } }
+    else if(isAI(S.server)){ const q=a.servePos(); Object.assign(b,{x:q.x,y:q.y,z:q.z}); if(S.wait<0){ toss(q,V(0,2.4,0)); a.tossAt=T } }
+    else if(!vr){ Object.assign(b,{x:mp.x-(opt.hand==='left'?-.12:.12),y:mp.y+.04,z:mp.z-.1}); if(wantToss) toss(b,V(0,2.3,0)) }
+    else if(!hands[opt.hand==='right'?'left':'right']) Object.assign(b,{x:pl.p.x,y:pl.p.y+.15,z:pl.p.z});
+  }
+  wantToss=false;
+  if((S.st==='over'||S.st==='won')&&S.wait<0){ if(S.st==='won'){ S.score=[0,0]; S.first=1-S.first } newPoint() }
+  // shorter steps the faster things move: never more than 4 mm of closing distance per step
+  const fast=Math.hypot(b.vx,b.vy,b.vz)+(vr&&pl.on?pl.p.distanceTo(pl.p0)/dt+pl.w.length()*.2:0), N=Math.ceil(Math.max(dt/.0005,Math.min(1500,dt*fast/.004))), h=dt/N;
+  if(S.st!=='ready') for(let k=1;k<=N&&S.st!=='ready';k++){
+    T+=h; const e=step(b,h); if(e) event(e);
+    if(play){ if(vr){ if(pl.on) vrContact(k/N) } else mouseContact() }
+    if(S.st==='toss'&&isAI(S.server)&&T>ai[S.server].tossAt+.44) ai[S.server].serve();
+    if(S.mode!=='feed') ai[1].tick(); if(!play) ai[0].tick();
+  } else T+=dt;
+  if(S.st==='rally'&&T-lastEv>3){ hitV=0; event(FLOOR) } if(S.st==='toss'&&T-lastEv>3){ S.st='ready'; S.wait=.5 }
+  ai[1].move(dt); if(!play) ai[0].move(dt);
+}
+const hist=[], spin=new THREE.Quaternion();
+function draw(dt){
+  const play=S.mode!=='attract'; ballMesh.position.set(b.x,b.y,b.z);
+  const w=Math.hypot(b.wx,b.wy,b.wz); if(w>.1) ballMesh.quaternion.premultiply(spin.setFromAxisAngle(va.set(b.wx/w,b.wy/w,b.wz/w),w*dt)).normalize();
+  hist.unshift([b.x,b.y,b.z]); hist.length=Math.min(hist.length,TR+1); if(S.st==='ready') hist.length=0;
+  const col=w<40?'#ffffff':b.wx*Math.sign(b.vz||1)>0?'#ffb25e':'#8fd4ff';   // warm = topspin, cool = backspin
+  trail.forEach((m,i)=>{ const p=hist[i+1]; m.visible=!!p&&S.st==='rally'; if(p){ m.position.set(...p); m.material.color.set(col) } });
+  for(const a of ai){ const i=a.i, r=bots[i], on=i===1||!play; r.show(on); if(!on) continue;
+    va.set(a.s*.5,.55,0).addScaledVector(a.n,-va.dot(a.n)).normalize(); vb.copy(va).cross(a.n); rk[i].quaternion.slerp(q1.setFromRotationMatrix(m4.makeBasis(vb,va,a.n)),Math.min(1,dt*20)); rk[i].position.copy(a.p);
+    a.body.x+=(a.p.x-a.s*.42-a.body.x)*Math.min(1,dt*5); a.body.z+=(a.p.z+a.s*.42-a.body.z)*Math.min(1,dt*4); if(a.body.z*a.s<L/2+.4) a.body.z=a.s*(L/2+.4);
+    r.g.position.copy(a.body); r.g.rotation.y=i?0:Math.PI; r.head.lookAt(b.x,clamp(b.y,.7,1.8),b.z);
+    const sh=V(a.body.x+a.s*.22,1.32,a.body.z-a.s*.04), hd=V(0,-.13,0).applyQuaternion(rk[i].quaternion).add(a.p), el=sh.clone().add(hd).multiplyScalar(.5).add(V(a.s*.08,-.16,a.s*.06));
+    rod(r.arm[0],sh,el); rod(r.arm[1],el,hd); r.elbow.position.copy(el); r.hand.position.copy(hd) }
+  if(play){ rk[0].visible=!xr()||pl.on; rk[0].position.copy(pl.p); rk[0].quaternion.copy(pl.q) }
+  if(!xr()){ cursor.visible=false; const asp=innerWidth/innerHeight; camera.fov=clamp(46/Math.min(1,asp*.85),46,80);
+    if(play){ rig.position.set(0,0,0); camera.position.set(0,1.72,L/2+1.75); camera.lookAt(0,1.02,-.4) }
+    else { orbit+=dt*.06; const a=.75+Math.sin(orbit)*.45, d=4.5; rig.position.set(0,0,0); camera.position.set(Math.sin(a)*d,1.95,Math.cos(a)*d); camera.lookAt(0,.8,0);
+      camera.fov=clamp(42/Math.min(1,camera.aspect*.75),42,75) }
+    camera.updateProjectionMatrix() }
+  if(ac&&ac.listener.positionX){ const l=ac.listener; camera.getWorldPosition(va); camera.getWorldDirection(vb); l.positionX.value=va.x;l.positionY.value=va.y;l.positionZ.value=va.z;l.forwardX.value=vb.x;l.forwardY.value=vb.y;l.forwardZ.value=vb.z }
+}
+function size(){                                           // the scene takes whatever room the menu leaves free
+  if(xr()) return; let x=0, w=innerWidth, h=innerHeight;
+  if(!$('menu').hidden){ const m=$('menu').getBoundingClientRect(); if(m.width<w-1){ x=m.width; w-=x } else h=Math.max(120,m.top) }
+  renderer.setSize(w,h,false); Object.assign($('c').style,{left:x+'px',width:w+'px',height:h+'px'}); camera.aspect=w/h; camera.updateProjectionMatrix();
+}
+addEventListener('resize',size); new ResizeObserver(size).observe($('menu')); size();
+
+/* ───────── Menu ───────── */
+function sync(){ for(const k of ['mode','level','rubber','hand','help']) for(const e of $('opts').elements[k]) e.checked=e.value===String(opt[k]) }
+$('opts').addEventListener('change',e=>{ const k=e.target.name; opt[k]=k==='level'||k==='help'?+e.target.value:e.target.value; save() }); $('opts').addEventListener('submit',e=>e.preventDefault()); sync();
+function ui(playing){ $('menu').hidden=playing; $('hud').hidden=$('hint').hidden=!playing; size() }
+function menu(){ ui(false); begin('attract'); $($('vr').hidden?'flat':'vr').focus({preventScroll:true}) }
+$('flat').onclick=()=>{ audio(); ui(true); begin(opt.mode) };
+$('back').onclick=()=>menu(); addEventListener('keydown',e=>{ if(e.key==='Escape'&&S.mode!=='attract'&&!xr()) menu() });
+$('vr').onclick=async()=>{ audio(); try{
+  const s=await navigator.xr.requestSession('immersive-vr',{requiredFeatures:['local-floor']}); s.addEventListener('end',()=>{ menu(); size() });
+  rig.position.set(0,0,L/2+.55); pl.on=false; await renderer.xr.setSession(s); renderer.xr.setFoveation(.5); if(s.supportedFrameRates?.length&&s.updateTargetFrameRate) s.updateTargetFrameRate(Math.min(90,Math.max(...s.supportedFrameRates))).catch(()=>{});
+  ui(true); begin(opt.mode);
+}catch(e){ $('vrnote').textContent='The headset refused to start VR: '+e.message } };
+(async()=>{ let ok=false; try{ ok=!!navigator.xr&&await navigator.xr.isSessionSupported('immersive-vr') }catch{}
+  const framed=self!==top; $('vr').hidden=$('aimset').hidden=!ok; $('flat').classList.toggle('ghost',ok);
+  $('vrnote').textContent=ok?'Headset ready. Clear about two metres around you. Racket trigger and stick: toss with one controller, tilt the racket. A or X changes the robot, B or Y swaps hands.'
+    :framed?'VR can’t start inside this preview. For VR, host the game file on an https address and open it in your headset’s browser.'
+    :'No headset found. Open this page over https in your headset’s browser, for example on a Meta Quest. The mouse and touch version works here.' })();
+document.fonts?.load('600 40px Unbounded').then(board,()=>{}); document.fonts?.load('600 40px Figtree').then(board,()=>{});
+begin('attract'); renderer.setAnimationLoop(frame);
+window.tt={trackRacket,vrContact,swingFor,swingHit,RUBBER,V,Q:THREE.Quaternion,S,b,ai,step,trial,strike,ballState,tickGame,draw,render:()=>renderer.render(scene,camera),renderer,opt,ptr,camera,pl,hands,get mousePlan(){return mousePlan},mp};
+</script>
+</body>
+</html>
