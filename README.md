@@ -18,6 +18,12 @@ WebXR needs an https address. With GitHub Pages: Settings → Pages → Deploy f
 | A / X | Change the robot's level |
 | B / Y | Swap racket hand |
 
+## Play with a webcam
+
+Press **Play with camera** and hold your hand up as if it held a racket. The racket follows your hand and its tilt, and pushing towards the camera hits harder. To serve, hold your hand still for a second, then swing. Pictures are processed on your own device and never uploaded.
+
+`hands/` holds [MediaPipe Hands](https://www.npmjs.com/package/@mediapipe/hands) 0.4 by Google (Apache 2.0). Keep it next to `index.html`; without it the game loads the same files from jsDelivr.
+
 ## Play on PC
 
 Open the page in any modern browser and press **Play on PC**.
@@ -46,7 +52,7 @@ On a phone or tablet, drag to move the racket and tap to serve.
 | Collision | Continuous: the ball's path is swept in the racket's own frame against the faces, rim and handle |
 | Robot | Solves for a racket angle and swing, then hits through the same impact model |
 
-The PC and touch mode chooses the landing area for you, then plays the shot through the same impact model. In VR nothing is corrected unless "VR aim help" is on.
+The PC, camera and touch modes choose the landing area for you, then play the shot through the same impact model. In VR nothing is corrected unless "VR aim help" is on.
 
 Simplifications: drag is constant with speed, the rubber is an impulse model rather than a deforming sponge, and the racket's motion is interpolated between tracking frames.
 
